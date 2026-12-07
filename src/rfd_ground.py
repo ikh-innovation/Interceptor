@@ -34,13 +34,14 @@ TEL_STALE_S = 5.0
 class RfdLink:
     """The laptop's RFD radio: targets and commands out, drone status in."""
 
-    def __init__(self, dev, baud=57600, hz=5.0, serial_factory=None):
+    def __init__(self, dev, baud=57600, hz=5.0, serial_factory=None, share_port=0):
         self.dev, self.baud = dev, int(baud)
         self._factory = serial_factory
         self.period = 1.0 / max(0.5, float(hz))
         self._lock = threading.Lock()          # _tracks, _pending
         self._wlock = threading.Lock()         # one writer at a time: lines never interleave
         self._tracks = {}
+        self._by_source = {}
         self._pending = {}
         self._seq = int(time.time() * 10) % 900000 + 1000
         self.tel = None
@@ -54,6 +55,8 @@ class RfdLink:
         self._open()
         threading.Thread(target=self._tx_loop, daemon=True, name="rfd-tx").start()
         threading.Thread(target=self._rx_loop, daemon=True, name="rfd-rx").start()
+        if share_port:
+            threading.Thread(target=self._share_loop, args=(int(share_port),), daemon=True, name="rfd-share").start()
         print(f"[RFD] {dev} @{baud}: targets {1 / self.period:.0f} Hz, commands with ack, drone status in")
 
     def _open(self):
@@ -70,10 +73,55 @@ class RfdLink:
 
     # ---- out -----------------------------------------------------------------
 
-    def update_tracks(self, tracks):
-        """[{tid, lat, lon, alt_m, frame}]: frame REL = metres above the drone's home."""
+    def update_tracks(self, tracks, source="local"):
+        """[{tid, lat, lon, alt_m, frame}]: frame REL = metres above the drone's home.
+
+        Several planners can share this one radio. Each source replaces only its
+        own tracks. Another planner's track numbers are prefixed so they do not
+        overwrite this planner's.
+        """
+        named = {}
+        for t in tracks or []:
+            tt = dict(t)
+            tid = str(tt.get("tid", "0"))
+            if source != "local":
+                tid = f"{source}-{tid}"
+            tt["tid"] = tid
+            named[tid] = tt
         with self._lock:
-            self._tracks = {str(t["tid"]): t for t in tracks}
+            self._by_source[source] = (time.monotonic(), named)
+            self._tracks = self._merged_locked()
+
+    def _merged_locked(self, now=None):
+        now = time.monotonic() if now is None else now
+        merged = {}
+        dead = [src for src, (ts, _group) in self._by_source.items()
+                if src != "local" and now - ts > 3.0]
+        for src in dead:
+            del self._by_source[src]
+        for _src, (_ts, group) in self._by_source.items():
+            merged.update(group)
+        return merged
+
+    def _share_loop(self, port):
+        import socket
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("127.0.0.1", port))
+        print(f"[RFD] other planners send on 127.0.0.1:{port} (one laptop radio)")
+        while not self._stop.is_set():
+            try:
+                data, addr = sock.recvfrom(65535)
+                msg = json.loads(data.decode())
+            except Exception:
+                continue
+            if msg.get("op") == "cmd":
+                ok, why = self.command(str(msg.get("cmd") or ""))
+                try:
+                    sock.sendto(json.dumps({"ok": ok, "why": why}).encode(), addr)
+                except Exception:
+                    pass
+                continue
+            self.update_tracks(msg.get("tracks") or [], source=str(msg.get("from") or "peer")[:40])
 
     def _write(self, line):
         port = self.port
@@ -111,6 +159,7 @@ class RfdLink:
     def _tx_loop(self):
         while not self._stop.is_set():
             with self._lock:
+                self._tracks = self._merged_locked()
                 snap = list(self._tracks.values())
             if self._write(rfd_sync_line([t["tid"] for t in snap])):
                 for t in snap:
@@ -229,7 +278,65 @@ class RfdLink:
                                      seek=dict(ready=bool(m.get("rd")) and live, why=why, params=params))))
 
 
+class RfdShare:
+    """A second planner: it does not open the radio. Tracks go to the planner that holds it.
+
+    Both drones hear that one radio, so a target sent here shows on every drone synced to it.
+    """
+
+    def __init__(self, hostport, drone_id):
+        host, _, port = str(hostport).rpartition(":")
+        self.addr = (host or "127.0.0.1", int(port or 9100))
+        self.drone_id = drone_id or "peer"
+        self.sock = __import__("socket").socket(__import__("socket").AF_INET, __import__("socket").SOCK_DGRAM)
+        self._lock = threading.Lock()
+        self._io = threading.Lock()
+        self._tracks = {}
+        self.tx = self.rx_lines = self.rx_bad = 0
+        self.error = ""
+        self.tel = None
+        print(f"[RFD] {self.drone_id} sends targets through the laptop radio at {self.addr[0]}:{self.addr[1]}")
+
+    def update_tracks(self, tracks, source="local"):
+        named = {str(t.get("tid", i)): t for i, t in enumerate(tracks or [])}
+        with self._lock:
+            self._tracks = named
+        try:
+            with self._io:
+                self.sock.sendto(json.dumps({"from": self.drone_id, "tracks": list(named.values())}).encode(), self.addr)
+            self.tx += 1
+            self.error = ""
+        except Exception as exc:
+            self.error = f"share: {exc}"[:120]
+
+    def command(self, cmd, timeout=4.0, resend_s=0.7):
+        try:
+            with self._io:
+                self.sock.sendto(json.dumps({"op": "cmd", "cmd": cmd, "from": self.drone_id}).encode(), self.addr)
+                self.sock.settimeout(timeout + 0.5)
+                data, _addr = self.sock.recvfrom(65535)
+            msg = json.loads(data.decode())
+            return bool(msg.get("ok")), str(msg.get("why") or "")
+        except Exception as exc:
+            return False, f"shared radio: {exc}"[:120]
+
+    def age(self, now=None):
+        return None
+
+    def drone_state(self, now=None):
+        return None
+
+
 # ---- EKETA-EAB gateway (WebSocket) -------------------------------------------
+
+def _with_gcs_id(url):
+    """The gateway URL from the ELKAK note: ws://<ip>:18100/gcs?id=gcs1."""
+    url = (url or "").strip()
+    query = url.split("?", 1)[1] if "?" in url else ""
+    if "id=" in query:
+        return url
+    return url + ("&" if "?" in url else "?") + "id=gcs1"
+
 
 def eketa_crc(datagram):
     """CRC-32/ISO-HDLC of the whole UDP payload, 8 lowercase hex digits."""
@@ -257,7 +364,7 @@ class EketaGateway:
     Nothing is queued while it is down (the ICD: missed ones are not resent)."""
 
     def __init__(self, url, drone_id):
-        self.url, self.drone_id = url, drone_id
+        self.url, self.drone_id = _with_gcs_id(url), drone_id
         self._q = queue.Queue(maxsize=200)
         self.connected = False
         self.sent_acks = self.sent_tel = 0

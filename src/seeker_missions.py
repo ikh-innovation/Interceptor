@@ -68,7 +68,7 @@ def _choice(k, label, default, choices):
 
 
 LIMITS = [
-    _num("alt_limit", "Altitude limit (NOTAM)", "m", 120, 10, 500, 5),
+    _num("alt_limit", "Altitude limit (NOTAM)", "m", 120, 10, 5000, 5),
     _num("fence_margin", "Geofence margin", "m", 10, 3, 50, 1),
     _num("min_battery", "Minimum battery to start", "%", 60, 20, 100, 5),
 ]

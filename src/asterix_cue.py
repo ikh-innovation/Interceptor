@@ -518,6 +518,11 @@ def parse_eketa_record(buf, off):
     vx_raw, vy_raw = struct.unpack_from(">hh", buf, off); off += 4
     track_no = struct.unpack_from(">H", buf, off)[0]; off += 2
     status = buf[off]; off += 1
+    # I062/080 is extensible. The LSB of each octet is FX; the height sits in
+    # the SP that follows, so an extended status must not be read as the SP.
+    ext = status
+    while ext & 1 and off < len(buf):
+        ext = buf[off]; off += 1
 
     lat = lat_raw * _DEG25
     lon = lon_raw * _DEG25
@@ -537,11 +542,14 @@ def parse_eketa_record(buf, off):
         alt_ft=None, roc_fpm=None, squawk=None,
     )
 
-    # SP field
+    # SP CH, centimetres (LSB 0.01 m). The bytes up to slant range are the
+    # same in both layouts. Height above the radar (hrel) is next.
+    #   17 bytes (live EKETA): stops there. No sea-level altitude.
+    #   21 bytes (CH v1):      one more int32, height MSL.
     if off < len(buf):
         sp_len = buf[off]
         sp_end = off + sp_len
-        if sp_len >= 21 and sp_end <= len(buf) and buf[off + 1:off + 3] == b"CH":
+        if sp_len >= 17 and sp_end <= len(buf) and buf[off + 1:off + 3] == b"CH":
             sp = buf[off:sp_end]
             ver = sp[3]
             classif_byte = sp[4]
@@ -550,9 +558,10 @@ def parse_eketa_record(buf, off):
             phi = struct.unpack_from(">h", sp, 7)[0] * 0.01
             R = struct.unpack_from(">I", sp, 9)[0] * 0.01
             hrel = struct.unpack_from(">i", sp, 13)[0] * 0.01
-            h_msl = struct.unpack_from(">i", sp, 17)[0] * 0.01
+            h_msl = struct.unpack_from(">i", sp, 17)[0] * 0.01 if sp_len >= 21 else None
 
-            t["alt_ft"] = h_msl / FT_TO_M
+            if h_msl is not None:
+                t["alt_ft"] = h_msl / FT_TO_M
             t["sp"] = dict(
                 ver=ver, classif=_CLASSIF.get(classif_code, classif_code),
                 azimuth_deg=theta, elevation_deg=phi,
@@ -578,6 +587,23 @@ def parse_eketa_block(data):
         if t is not None:
             tracks.append(t)
     return tracks
+
+
+def target_msl_m(track, radar_amsl=None):
+    """Sea-level metres the Jetson already turns into height above home.
+
+    A 21-byte SP carries h_msl. The live 17-byte SP carries only height above
+    the radar, so the radar's own sea-level elevation has to be added. The
+    Seeker then flies ``below`` metres under (this value minus home).
+    """
+    sp = track.get("sp") or {}
+    if sp.get("h_msl_m") is not None:
+        return sp["h_msl_m"]
+    if sp.get("hrel_m") is not None and radar_amsl is not None:
+        return radar_amsl + sp["hrel_m"]
+    if track.get("alt_ft") is not None:
+        return track["alt_ft"] * FT_TO_M
+    return None
 
 
 def encode_eketa_cat062(tracks, sac=0, sic=1, tod_s=None):

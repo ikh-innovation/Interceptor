@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from asterix_cue import (
-    parse_eketa_block, parse_eketa_record, encode_eketa_cat062,
+    parse_eketa_block, parse_eketa_record, encode_eketa_cat062, target_msl_m,
     AsterixCue, FT_TO_M, EKETA_FSPEC,
 )
 
@@ -139,6 +139,69 @@ class CueIntegration(unittest.TestCase):
         cue.ingest(data, now=100.0)
         self.assertIsNotNone(cue.target(100.0))
         self.assertIsNone(cue.target(120.0))
+
+
+# Live EKETA feed, 2026-12-02: SP is 17 bytes. The last int32 is height above
+# the radar, 250.00 m. It matches slant range * sin(elevation). There is no
+# sea-level field; the 21-byte parser used to skip this and the UI showed 50 m.
+LIVE_17 = bytes.fromhex(
+    "3e002d9b0d010102000156bad20073d72600424fee00000000005880"
+    "1143480140161b002d0030b964000061a8"
+)
+
+
+class LiveShortSp(unittest.TestCase):
+    def test_17_byte_sp_height_is_above_radar(self):
+        t = parse_eketa_block(LIVE_17)[0]
+        self.assertEqual(t["track_no"], 88)
+        self.assertAlmostEqual(t["lat"], 40.725149, places=5)
+        self.assertAlmostEqual(t["lon"], 23.312892, places=5)
+        sp = t["sp"]
+        self.assertAlmostEqual(sp["hrel_m"], 250.0, places=2)
+        self.assertIsNone(sp["h_msl_m"])
+        self.assertIsNone(t["alt_ft"])
+        self.assertAlmostEqual(sp["azimuth_deg"], 56.59, places=2)
+        self.assertAlmostEqual(sp["elevation_deg"], 0.45, places=2)
+        self.assertAlmostEqual(sp["slant_range_m"], 31931.88, places=1)
+        geometric = sp["slant_range_m"] * math.sin(math.radians(sp["elevation_deg"]))
+        self.assertAlmostEqual(sp["hrel_m"], geometric, delta=1.0)
+
+    def test_extended_track_status_still_finds_height(self):
+        # I062/080 FX set, one extra status octet before the same 17-byte SP.
+        raw = bytearray(LIVE_17)
+        raw[1:3] = (len(raw) + 1).to_bytes(2, "big")
+        i080 = raw.index(b"\x11CH") - 1
+        raw[i080] = 0x81
+        raw.insert(i080 + 1, 0x00)
+        t = parse_eketa_block(bytes(raw))[0]
+        self.assertAlmostEqual(t["sp"]["hrel_m"], 250.0, places=2)
+        self.assertIsNone(t["sp"]["h_msl_m"])
+
+    def test_radar_height_is_sent_as_sea_level(self):
+        # The live number is flown as metres above sea level. The Jetson
+        # subtracts home from an MSL value, then flies `below` metres under that.
+        from asterix_cue import rfd_line
+        from ground_planner import _height_for_jetson
+        t = parse_eketa_block(LIVE_17)[0]
+        hrel = t["sp"]["hrel_m"]
+        home = 309.0
+        msl, flight, frame = _height_for_jetson(t)
+        self.assertEqual(frame, "MSL")
+        self.assertAlmostEqual(msl, hrel, delta=0.01)
+        self.assertAlmostEqual(flight, hrel, delta=0.01)
+        cue = AsterixCue(port=9999)
+        cue.ingest_rfd(rfd_line(t["lat"], t["lon"], flight, frame, str(t["track_no"])), now=10.0)
+        got = cue.tracks(10.0, home_amsl=home)[0]
+        self.assertAlmostEqual(got["alt_rel"], hrel - home, delta=0.1)
+        sent = encode_eketa_cat062([dict(
+            lat=t["lat"], lon=t["lon"], vx=0, vy=0, track_no=t["track_no"],
+            h_msl_m=msl, hrel_m=hrel,
+            azimuth_deg=t["sp"]["azimuth_deg"], elevation_deg=t["sp"]["elevation_deg"],
+            slant_range_m=t["sp"]["slant_range_m"], classif=t["sp"]["classif"])])
+        cue2 = AsterixCue(port=9998)
+        self.assertEqual(cue2.ingest(sent, now=10.0), 1)
+        got2 = cue2.tracks(10.0, home_amsl=home)[0]
+        self.assertAlmostEqual(got2["alt_rel"], hrel - home, delta=0.5)
 
 
 class RejectNonEketa(unittest.TestCase):

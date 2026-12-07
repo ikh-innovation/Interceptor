@@ -28,9 +28,9 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, os.path.dirname(__file__) or ".")
-from asterix_cue import encode_eketa_cat062, parse_eketa_block, rfd_line, rfd_sync_line, rfd_cmd_line
+from asterix_cue import encode_eketa_cat062, parse_eketa_block, target_msl_m, rfd_line, rfd_sync_line, rfd_cmd_line
 from asterix062_bridge import FT_TO_M, KT_PER_MS
-from rfd_ground import RfdLink, EketaGateway, Prefetch, tile as map_tile, vendor as map_vendor
+from rfd_ground import RfdLink, RfdShare, EketaGateway, Prefetch, tile as map_tile, vendor as map_vendor
 
 # ---- state ------------------------------------------------------------------
 
@@ -48,6 +48,9 @@ LOCK = threading.Lock()
 JETSON_IP = "192.168.205.160"
 JETSON_HTTP = 8080
 JETSON_AST = 8600
+# Kept for the --radar-amsl flag. The live 17-byte height is sent as sea level
+# itself, so this elevation is not added to the cue.
+RADAR_AMSL_M = 72.0
 LISTEN_PORT = 8600
 SOCK = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 _PKT_COUNT = [0]
@@ -127,6 +130,27 @@ def _mav_send_tracks(tracks):
             print("[RFD] WARNING: sending but no FC heartbeat received — check radio link")
 
 
+def _track_alt(t, default=50):
+    """(metres, frame) from a parsed CAT062 track.
+
+    MSL is a real sea-level field. The live EKETA packet has no sea-level
+    field; its one height is what the drone is sent as metres above sea level.
+    That must not be replaced by the 50 m placeholder. A height of 0 m is real.
+    """
+    sp = t.get("sp") or {}
+    if sp.get("h_msl_m") is not None:
+        return sp["h_msl_m"], "MSL"
+    if sp.get("hrel_m") is not None:
+        return sp["hrel_m"], "HREL"
+    if t.get("alt_ft") is not None:
+        return t["alt_ft"] * FT_TO_M, "MSL"
+    if t.get("h_msl_m") is not None:
+        return t["h_msl_m"], t.get("frame") or "MSL"
+    if t.get("alt") is not None:
+        return t["alt"], t.get("frame") or t.get("alt_frame") or "MSL"
+    return default, "MSL"
+
+
 def _polar(lat0, lon0, h0, lat, lon, h_msl):
     dlat = math.radians(lat - lat0)
     dlon = math.radians(lon - lon0) * math.cos(math.radians(lat0))
@@ -202,6 +226,43 @@ def _target_pos(t, elapsed):
         return t["lat"], t["lon"], t.get("alt", 50), 0.0, 0.0
 
 
+def _height_for_jetson(t):
+    """(sea-level metres for the ASTERIX packet, metres for $RFD, frame).
+
+    The Jetson already does this, with no update: an MSL value minus the
+    drone's home is the climb, then it flies `below` metres under that.
+    The live packet has one height. That number is sent as sea level.
+    """
+    sp = t.get("sp") or {}
+    if sp.get("h_msl_m") is not None:
+        return sp["h_msl_m"], sp["h_msl_m"], "MSL"
+    hrel = sp.get("hrel_m")
+    if hrel is not None:
+        return hrel, hrel, "MSL"
+    msl = target_msl_m(t, None)
+    return msl, msl, "MSL"
+
+
+def _jetson_packet(tracks):
+    """CAT062 whose sea-level field the Jetson already turns into the climb."""
+    out = []
+    for t in tracks:
+        msl, _, _frame = _height_for_jetson(t)
+        if msl is None:
+            continue
+        sp = t.get("sp") or {}
+        out.append(dict(
+            lat=t["lat"], lon=t["lon"], vx=t.get("vx", 0.0), vy=t.get("vy", 0.0),
+            track_no=t.get("track_no", 0), h_msl_m=msl,
+            hrel_m=0.0 if sp.get("hrel_m") is None else sp["hrel_m"],
+            azimuth_deg=sp.get("azimuth_deg", 0.0),
+            elevation_deg=sp.get("elevation_deg", 0.0),
+            slant_range_m=sp.get("slant_range_m", 0.0),
+            classif=sp.get("classif", "unknown"),
+        ))
+    return encode_eketa_cat062(out) if out else None
+
+
 # ---- ELKAK listener ---------------------------------------------------------
 
 def _elkak_listener():
@@ -232,11 +293,14 @@ def _elkak_listener():
             STATE["elkak_last_rx"] = now
             existing = {t["key"]: t for t in STATE["elkak_tracks"]}
             for t in tracks:
+                alt_m, alt_frame = _track_alt(t)
+                _msl, flight_alt, flight_frame = _height_for_jetson(t)
                 existing[t.get("key", f"TRK{t.get('track_no', 0)}")] = dict(
                     key=t.get("key"), label=t.get("callsign", t.get("key", "")),
                     track_no=t.get("track_no", 0),
                     lat=t["lat"], lon=t["lon"],
-                    alt=t.get("sp", {}).get("h_msl_m", t.get("alt_ft", 0) * 0.3048 if t.get("alt_ft") else 50),
+                    alt=alt_m, alt_frame=alt_frame,
+                    flight_alt=flight_alt, flight_frame=flight_frame,
                     vx=t.get("vx", 0), vy=t.get("vy", 0),
                     speed=math.hypot(t.get("vx", 0), t.get("vy", 0)),
                     classif=t.get("sp", {}).get("classif", "unknown"),
@@ -246,14 +310,20 @@ def _elkak_listener():
                     rx_t=now,
                 )
             STATE["elkak_tracks"] = [v for v in existing.values() if now - v.get("rx_t", 0) < 15]
-        try:
-            SOCK.sendto(data, (JETSON_IP, JETSON_AST))
-        except Exception:
-            pass
+        # Filled sea-level field. The raw 17-byte packet has none, and the
+        # Jetson would then have no climb, so it is not forwarded as-is.
+        forwarded = _jetson_packet(tracks)
+        if forwarded is not None:
+            try:
+                SOCK.sendto(forwarded, (JETSON_IP, JETSON_AST))
+            except Exception:
+                pass
         mav_tracks = []
         for t in tracks:
-            alt_m = t.get("sp", {}).get("h_msl_m") or (t.get("alt_ft", 0) * FT_TO_M if t.get("alt_ft") else 50)
-            mav_tracks.append(dict(lat=t["lat"], lon=t["lon"], h_msl_m=alt_m,
+            msl, _, _frame = _height_for_jetson(t)
+            if msl is None:
+                continue
+            mav_tracks.append(dict(lat=t["lat"], lon=t["lon"], h_msl_m=msl,
                                    vx=t.get("vx", 0), vy=t.get("vy", 0),
                                    track_no=t.get("track_no", 0)))
         _mav_send_tracks(mav_tracks)
@@ -272,8 +342,10 @@ def _emitter_loop():
             elkak_man = STATE.get("elkak_manual")
             elkak_live = [dict(t) for t in STATE["elkak_tracks"] if time.time() - t.get("rx_t", 0) <= ELKAK_FRESH_S]
         if mode == "elkak":
-            _rfd_send_tracks([dict(lat=t["lat"], lon=t["lon"], h_msl_m=t.get("alt", 50), track_no=t.get("track_no", 0),
-                                   frame="MSL") for t in elkak_live]
+            _rfd_send_tracks([dict(lat=t["lat"], lon=t["lon"],
+                                   h_msl_m=t["flight_alt"] if t.get("flight_alt") is not None else t.get("alt", 50),
+                                   track_no=t.get("track_no", 0),
+                                   frame=t.get("flight_frame") or "MSL") for t in elkak_live]
                              + ([dict(lat=elkak_man["lat"], lon=elkak_man["lon"], h_msl_m=elkak_man.get("alt", 50),
                                       track_no=9999, frame="MSL")] if elkak_man and elkak_man.get("enabled") else []))
             if elkak_man and elkak_man.get("enabled"):
@@ -522,6 +594,7 @@ header h1{font-size:16px;letter-spacing:.3px;font-weight:700}
 <header>
   <h1>Ground Planner</h1>
   <span class="status">Drone: <b id="drone_st" class="off">no GPS</b></span>
+  <span class="status">Height: <b id="hdr_alt">--</b> m above home</span>
   <span class="status">RFD: <b id="rfd_st" class="off">off</b></span>
   <span class="status">TX: <b id="tx_st">idle</b> <span id="tx_n"></span></span>
 </header>
@@ -554,7 +627,7 @@ header h1{font-size:16px;letter-spacing:.3px;font-weight:700}
       <div class="card drone-info" id="drone_card">
         <b>Drone</b><br>
         Lat: <span id="d_lat">--</span> Lon: <span id="d_lon">--</span><br>
-        Alt: <span id="d_alt">--</span> m &nbsp; Mode: <span id="d_mode">--</span>
+        Alt: <span id="d_alt">--</span> m above home &nbsp; Mode: <span id="d_mode">--</span>
         &nbsp; Armed: <span id="d_armed">--</span>
       </div>
       <div id="target_list"></div>
@@ -571,6 +644,11 @@ header h1{font-size:16px;letter-spacing:.3px;font-weight:700}
       <div id="abort_bar" style="display:none;margin:6px 0;gap:6px">
         <button class="stop-btn" id="btn_abort" style="flex:1;margin:0">ABORT</button>
         <button class="stop-btn" id="btn_rtl" style="flex:1;margin:0;background:var(--warn)">RTL</button>
+      </div>
+      <div class="fparam" title="SEEK will not climb past 2 m under this. Set it before GO.">
+        <label style="min-width:88px">Max altitude</label>
+        <input id="max_alt" type="number" value="3000" min="10" max="5000" step="5">
+        <span class="unit" style="min-width:72px">m above home</span>
       </div>
       <h3 id="fp_toggle">&#9656; SEEKER FLIGHT PARAMETERS</h3>
       <div id="fp_body" style="display:none"></div>
@@ -736,7 +814,7 @@ function renderElkakMode(list, mh){
     +'<div style="font-size:11px;color:var(--muted);margin-bottom:6px">Enter target coordinates manually (e.g. from ELKAK verbal or text)</div>'
     +'<div class="mrow"><label>Lat</label><input id="elkak_lat" type="number" step="0.00001" placeholder="e.g. 37.80700"></div>'
     +'<div class="mrow"><label>Lon</label><input id="elkak_lon" type="number" step="0.00001" placeholder="e.g. 23.78500"></div>'
-    +'<div class="mrow"><label>Alt</label><input id="elkak_alt" type="number" value="50" min="0" step="5"><span class="unit">m MSL</span></div>'
+    +'<div class="mrow"><label>Alt</label><input id="elkak_alt" type="number" value="50" min="0" step="5"><span class="unit">m MSL (manual)</span></div>'
     +'<button class="send-btn" id="elkak_send">Send Target to Drone</button>'
     +'<button class="stop-btn" id="elkak_stop" style="display:none">Stop Manual Target</button>'
     +'</div>';
@@ -774,6 +852,14 @@ function renderElkakMode(list, mh){
   elkakPollTimer = setInterval(pollElkak, 1000);
 }
 
+function elkakAltText(t){
+  if(t.alt==null) return "--";
+  var n = t.alt.toFixed(1)+" m";
+  if(t.alt_frame==="HREL") return n+" above sea level";
+  if(t.alt_frame==="MSL") return n+" MSL";
+  if(t.alt_frame==="REL") return n+" above home";
+  return n;
+}
 function pollElkak(){
   if(currentMode !== "elkak"){ if(elkakPollTimer){clearInterval(elkakPollTimer);elkakPollTimer=null;} return; }
   fetch("/api/elkak").then(function(r){return r.json();}).then(function(j){
@@ -796,7 +882,7 @@ function pollElkak(){
       card.innerHTML = '<span class="tk-label">'+t.label+'</span>'
         +'<span class="tk-classif '+cls+'">'+cls+'</span><br>'
         +'Lat: '+t.lat.toFixed(6)+' Lon: '+t.lon.toFixed(6)+'<br>'
-        +'Alt: '+(t.alt != null ? t.alt.toFixed(1)+' m' : '--')
+        +'Alt: '+elkakAltText(t)
         +' &nbsp; Speed: '+(t.speed != null ? t.speed.toFixed(1)+' m/s' : '--')
         +(t.azimuth != null ? '<br>Az: '+t.azimuth.toFixed(1)+'&deg; El: '+(t.elevation||0).toFixed(1)+'&deg; R: '+(t.slant_range||0).toFixed(0)+' m' : '');
       list.appendChild(card);
@@ -1045,6 +1131,7 @@ function pollDrone(){
     if(!j){
       document.getElementById("drone_st").className="off";
       document.getElementById("drone_st").textContent="RFD only";
+      document.getElementById("hdr_alt").textContent="--";
       updateSeek(null);
       return;
     }
@@ -1059,7 +1146,9 @@ function pollDrone(){
     var mm=j.mission||{}, hm=(mm.home&&mm.home[0])?mm.home:((mm.position&&mm.position[0])?mm.position:null);
     if(hm&&!_cacheAsked){ _cacheAsked=true; cacheMap(hm[0],hm[1]); }
     var m=j.mission||{},pos=m.position,alt=m.height_m;
-    document.getElementById("d_alt").textContent=alt!=null?alt.toFixed(1):"--";
+    var altTxt=alt!=null?alt.toFixed(1):"--";
+    document.getElementById("d_alt").textContent=altTxt;
+    document.getElementById("hdr_alt").textContent=altTxt;
     if(pos&&pos.length===2&&pos[0]) updateDrone(pos[0],pos[1],alt);
     else if(!centered&&m.home&&m.home.length===2&&m.home[0]){map.setView(m.home,17);centered=true;}
     var sk=m.seeker||m,cue=(sk.cue||{});
@@ -1070,6 +1159,7 @@ function pollDrone(){
   }).catch(function(){
     document.getElementById("drone_st").className="off";
     document.getElementById("drone_st").textContent="RFD only";
+    document.getElementById("hdr_alt").textContent="--";
     updateSeek(null);
   });
 }
@@ -1190,6 +1280,9 @@ setInterval(function(){
 document.getElementById("btn_abort").onclick=function(){ seekCmd("abort"); _seekActive=false; _seekSentKey=null; document.getElementById("abort_bar").style.display="none"; };
 document.getElementById("btn_rtl").onclick=function(){ seekCmd("after:RTL"); _seekActive=false; _seekSentKey=null; document.getElementById("abort_bar").style.display="none"; };
 
+document.getElementById("max_alt").onchange=function(){
+  seekCmd("set:limits:alt_limit:"+this.value);
+};
 document.getElementById("fp_toggle").onclick=function(){
   fpOpen=!fpOpen;
   document.getElementById("fp_body").style.display=fpOpen?"":"none";
@@ -1259,6 +1352,14 @@ function updateSeek(sk, m){
   renderCueTracks(cue, run);
   renderFP(seek.params||[], !!run);
   renderMsnStatus(run, cue, seek);
+  var maxAlt=document.getElementById("max_alt");
+  if(maxAlt){
+    maxAlt.disabled=!!run;
+    var lim=(sk.limits)||[];
+    for(var i=0;i<lim.length;i++){
+      if(lim[i].k==="alt_limit" && document.activeElement!==maxAlt) maxAlt.value=lim[i].v;
+    }
+  }
 }
 
 function renderFP(params, dis){
@@ -1581,13 +1682,16 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global JETSON_IP, JETSON_HTTP, JETSON_AST, LISTEN_PORT
+    global JETSON_IP, JETSON_HTTP, JETSON_AST, LISTEN_PORT, RADAR_AMSL_M
     p = argparse.ArgumentParser(description="Ground planner: TEST + ELKAK ground station")
     p.add_argument("--jetson", default="", help="Jetson address over Wi-Fi/GCP, only to show the drone before the RFD is heard (e.g. jetson.34-76-37-31.sslip.io with --jetson-http 80)")
     p.add_argument("--jetson-http", type=int, default=8080, help="Jetson HTTP port (default 8080)")
     p.add_argument("--jetson-ast", type=int, default=8600, help="Jetson ASTERIX UDP port (default 8600)")
     p.add_argument("--listen", type=int, default=18200,
                    help="UDP port for the ELKAK CAT062 (default 18200, EKETA ICD v2.0)")
+    p.add_argument("--radar-amsl", type=float, default=RADAR_AMSL_M,
+                   help="Radar height above sea level, metres. Added to the live "
+                        "packet's height-above-radar before the Jetson (default 72)")
     p.add_argument("--gateway", default="",
                    help="EKETA gateway WebSocket for ACKs + our drone's telemetry, "
                         "e.g. ws://192.168.1.10:18100/gcs (ELKAK only)")
@@ -1602,11 +1706,15 @@ def main():
                         "RFD radio directly connected to the Jetson)")
     p.add_argument("--rfd-baud", type=int, default=57600)
     p.add_argument("--rfd-hz", type=float, default=5.0)
+    p.add_argument("--rfd-share", default="",
+                   help="Do not open a radio. Send this planner's targets through the "
+                        "planner that holds the laptop RFD (127.0.0.1:9100)")
     args = p.parse_args()
     JETSON_IP = args.jetson
     JETSON_HTTP = args.jetson_http
     JETSON_AST = args.jetson_ast
     LISTEN_PORT = args.listen
+    RADAR_AMSL_M = args.radar_amsl
 
     global _MAV, _RFD
     if args.mavlink:
@@ -1619,11 +1727,13 @@ def main():
         _GW = EketaGateway(args.gateway, args.drone_id)
         print(f"[GROUND PLANNER] EKETA gateway: {args.gateway} as droneId {args.drone_id}")
     if args.rfd_dev:
-        _RFD = RfdLink(args.rfd_dev, args.rfd_baud, args.rfd_hz)
+        _RFD = RfdLink(args.rfd_dev, args.rfd_baud, args.rfd_hz, share_port=9100)
         if _RFD.error:
             print(f"[RFD] {_RFD.error} (retrying every 1 s)")
         if _GW is not None:
             _RFD.on_tel = _GW.telemetry     # every drone status over the RFD -> EKETA telemetry
+    elif args.rfd_share:
+        _RFD = RfdShare(args.rfd_share, args.drone_id)
 
     threading.Thread(target=_emitter_loop, daemon=True).start()
     threading.Thread(target=_elkak_listener, daemon=True).start()
@@ -1648,8 +1758,9 @@ def main():
     if _MAV:
         print(f"[GROUND PLANNER] RFD link (MAVLink): ADSB_VEHICLE via {args.mavlink}")
     if _RFD:
-        print(f"[GROUND PLANNER] RFD link (serial): $RFD lines via {args.rfd_dev}")
+        print(f"[GROUND PLANNER] RFD link: $RFD lines via {args.rfd_dev or args.rfd_share}")
     print(f"[GROUND PLANNER] ELKAK listener: UDP :{LISTEN_PORT}")
+    print("[GROUND PLANNER] ELKAK height is sent as metres above sea level")
     print(f"[GROUND PLANNER] Tabs: TEST (Circle/Line/Draw), ELKAK (live + manual)")
     print(f"[GROUND PLANNER] TX rate: 2 Hz (per EKETA ICD)")
     try:
