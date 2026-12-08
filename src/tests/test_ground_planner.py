@@ -323,6 +323,8 @@ class PlannerHttpTests(unittest.TestCase):
         self.assertIn('id="add-ip"', page)
         self.assertIn('id="rtl"', page)
         self.assertIn(">ABORT<", page)
+        self.assertIn("Auto-engage", page)
+        self.assertIn('id="hit"', page)
         with urllib.request.urlopen(self.base + "/logo.svg", timeout=2) as logo:
             self.assertEqual(logo.status, 200)
             self.assertIn(b"<svg", logo.read(400))

@@ -41,7 +41,8 @@ def shrink_to(img, w, h):
 
 # Ground-planner commands the mission answers (mission.command); every other
 # key the HTTP server accepts is the tracker's own (detection, camera).
-MISSION_KEYS = ("abort", "rtl", "fence", "target", "go", "clear", "param")
+MISSION_KEYS = ("abort", "rtl", "fence", "target", "go", "clear", "param",
+                 "engage", "lock_s", "hit")
 TRACKER_KEYS = ("mode", "sens", "sky", "follow", "cam", "engine", "stabilization")
 
 class SkyDetector:
@@ -1462,6 +1463,20 @@ class DroneTracker:
             raise ValueError("unknown command")
         return ""
 
+    def _tell_target(self, fused, cx, cy):
+        """Hand the box, or the tracker's prediction of it, to the GUIDED follower.
+
+        A frame with no box does not clear the last one. The follower keeps
+        that aim for two seconds and then goes back to the search pattern.
+        """
+        m = getattr(self.ap, "mission", None)
+        if m is None or not hasattr(m, "target"):
+            return
+        if fused is None or self.last_bbox is None:
+            return
+        m.target.set_sight(fused[0] - cx, fused[1] - cy, self.fw, self.fh,
+                           self.last_bbox[2], self.last_bbox[3])
+
     def _mission_command(self, key, value):
         m = getattr(self.ap, "mission", None)
         if m is None:
@@ -1939,6 +1954,8 @@ class DroneTracker:
                 cmd = self._last_cmd
                 if fused:
                     target_off = (fused[0] - cx_f, fused[1] - cy_f)
+
+            self._tell_target(fused, cx_f, cy_f)
 
             actually_sent = self.ap.steering
             self._last_sent = bool(actually_sent)

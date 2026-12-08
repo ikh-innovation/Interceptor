@@ -57,13 +57,25 @@ python3 src/ground_planner.py --drone 192.168.x.x
 1. Status reads **connected**. GPS has a fix. The camera picture is live.
 2. Draw a **point**, a **line**, or a **circle**. Set the target altitude and,
    for a line or circle, the speed. The moving marker is the target the drone
-   is being sent, five times a second.
-3. Optional: draw a **fence** (at least three corners, Finish). The drone must
+   is being sent, five times a second. A point holds. A line or a circle is
+   flown as that marker moves.
+3. The camera is fixed **15° above the horizon**. While it is searching, a
+   bounding box makes it stop and yaw onto the box, still in GUIDED, at the
+   same height. If the box and its prediction are gone for 2 seconds, it
+   goes back to the search pattern.
+4. **Auto-engage** is off unless you tick it. Off: it keeps looking. On:
+   after **Lock** seconds (default 2) it flies at the box. **Hit m/s** is
+   the speed ceiling (default 20). The drone uses less of that ceiling
+   while the box is away from the centre, and all of it when the box stays
+   centred. For that engage only, the Jetson raises the controller's speed
+   and acceleration ceilings to match, and puts the old values back when
+   the engage ends.
+5. Optional: draw a **fence** (at least three corners, Finish). The drone must
    be inside it. Clear fence removes it. The fence cannot be changed while it
    is following.
-4. Optional, while the laptop still has internet: **Cache map** stores the
+6. Optional, while the laptop still has internet: **Cache map** stores the
    satellite tiles around the screen (`~/.cache/wasp-planner`).
-5. Pilot: transmitter on, mode switch **up** (ALT_HOLD), throttle **down**.
+7. Pilot: transmitter on, mode switch **up** (ALT_HOLD), throttle **down**.
 
 ## GO, RTL and ABORT
 

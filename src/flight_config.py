@@ -7,7 +7,7 @@ MODE = "sky"
 
 
 
-MOUNT_TILT_DEG = 90
+MOUNT_TILT_DEG = 15
 
 
 
@@ -25,7 +25,7 @@ COMMIT_CHAN = 0
 MODES = {
     "sky": {
         "label": "AIRBORNE TARGET (drone above)",
-        "cam_tilt_deg": 90,          # fixed 90 degree camera, looking at the sky
+        "cam_tilt_deg": 15,          # fixed camera, 15 degrees above the horizon
         "target_width_m": 0.30,
         "max_lean_deg": 12,
         "roll_pn_gain": 35,

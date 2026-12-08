@@ -26,7 +26,7 @@ FC_PARAMS = {
     "RTL_SPEED": (0.0, 2000.0),      # centimetres/second, 0 = controller default
     "LAND_SPEED": (30.0, 200.0),     # centimetres/second
 }
-CAMERA_MOUNT_DEG = 90.0
+CAMERA_MOUNT_DEG = 15.0
 
 PHASES = ("PILOT", "FOLLOWING")
 
@@ -110,6 +110,12 @@ def command(m, key, value, now=None):
             return "target: lat,lon,alt"
         m.target.set_target(lat, lon, alt)
         return ""
+    if key == "engage":
+        return m.target.set_auto_engage(value)
+    if key == "lock_s":
+        return m.target.set_lock_s(value)
+    if key == "hit":
+        return m.target.set_hit_mps(value)
     if key == "go":
         return m.target.request_go()
     if key == "clear":

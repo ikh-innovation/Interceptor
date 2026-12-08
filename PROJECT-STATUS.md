@@ -67,7 +67,7 @@ Logs: `~/wasp-logs/wasp-tracker.log` (console) and, while armed, a local
 | `tracker.py` | Camera capture, sky mask, YOLO/TensorRT, Kalman, template follower, recording. Mission keys go to `mission.command` |
 | `fc_control.py` | FC link (`ArduPilotAcro`, MSP, offline). 50 Hz TX loop. Local `control_*.csv` while armed |
 | `mission.py` | Phases PILOT / FOLLOWING. Commands `abort`, `fence`, `target`, `go`, `clear` |
-| `wifi_target.py` | GUIDED follower: arm, takeoff, velocity approach, hover when the target is stale, RTL when it is lost |
+| `wifi_target.py` | GUIDED follower: search pattern, look (hold and yaw), engage up to a speed ceiling |
 | `ground_planner.py` | Laptop UI: subnet discovery, Leaflet draw tools, proxied camera, GO / ABORT |
 | `geofence.py` | Polygon: inside/outside and distance to the edge |
 | `follower.py` | Template (NCC) follower that bridges detection gaps |
@@ -82,9 +82,12 @@ Logs: `~/wasp-logs/wasp-tracker.log` (console) and, while armed, a local
 The laptop sends `target=lat,lon,alt` at about 5 Hz. GO arms in GUIDED (GPS
 fix and EKF position required), climbs to 10 m, and flies at the target
 altitude. A point holds. A line ping-pongs. A
-circle orbits. No update for 5 s hovers; no update for 15 s returns home.
-ABORT, the geofence margin (15 m) and the 120 m cap also return home. The
-pilot takes over by leaving GUIDED with the mode switch.
+circle orbits. A camera box stops the translation and yaws the nose onto it,
+still in GUIDED at the same height. Auto-engage, off unless ticked, then
+flies at the box after the lock time, up to the hit-speed ceiling. The box
+gone for 2 s returns to the pattern. No update for 5 s hovers; no update
+for 15 s returns home. ABORT, the geofence margin (15 m) and the 120 m cap
+also return home. The pilot takes over by leaving GUIDED with the mode switch.
 
 ## 5. Drone API and laptop
 

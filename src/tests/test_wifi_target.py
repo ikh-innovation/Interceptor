@@ -210,6 +210,72 @@ class WifiTargetTests(unittest.TestCase):
             self.assertEqual(wt.state, "DONE")
             self.assertNotIn("GUIDED", fc.modes[1:])
 
+    def _clock(self, wt, fc, mission, seconds, dt=0.1, sight=None):
+        t = wt.now
+        tgt = wt._target
+        n = int(round(seconds / dt))
+        for _ in range(n):
+            t += dt
+            if tgt is not None:
+                wt.set_target(*tgt)
+                wt._target_t = t
+            wt.keep_fc(t, fc)
+            if sight is not None:
+                wt.set_sight(*sight, t=t)
+            wt.cycle(t, mission)
+        return t
+
+    def test_a_box_holds_position_and_yaws(self):
+        wt, fc, mission = _airborne()
+        fc.vels.clear()
+        fc.gotos.clear()
+        wt.set_auto_engage("0")
+        self._clock(wt, fc, mission, 0.4, sight=(0, 0, 640, 480, 20, 20))
+        self.assertEqual(wt.state, "LOOK")
+        self.assertFalse(fc.vels)
+        self.assertTrue(fc.gotos)
+        lat, lon, alt, _yaw = fc.gotos[-1]
+        self.assertEqual((lat, lon), fc.position())
+        self.assertAlmostEqual(alt, fc._alt, places=3)
+        self._clock(wt, fc, mission, 3.0, sight=(0, 0, 640, 480, 20, 20))
+        self.assertEqual(wt.state, "LOOK")
+        self.assertFalse(fc.vels)
+
+    def test_auto_engage_hits_faster_when_the_box_is_centred(self):
+        def run(err_x):
+            wt, fc, mission = _airborne()
+            fc.params["WPNAV_SPEED"] = 1500.0
+            wt.set_auto_engage("1")
+            wt.set_lock_s(0.4)
+            wt.set_hit_mps(20)
+            self._clock(wt, fc, mission, 3.6, sight=(err_x, 0, 640, 480, 20, 20))
+            self.assertEqual(wt.state, "ENGAGE")
+            vn, ve, _vd, _yaw = fc.vels[-1]
+            return wt, fc, math.hypot(vn, ve)
+
+        centred, fc_c, fast = run(0)
+        off, fc_o, slow = run(300)
+        self.assertGreater(fast, 15.0)
+        self.assertLess(slow, 8.0)
+        self.assertGreater(fast, slow * 2)
+        self.assertEqual(fc_c.params["WPNAV_SPEED"], 2000.0)
+        self.assertAlmostEqual(fc_c.params["WPNAV_ACCEL"], 687.0, delta=1.0)
+        # No new box: coast on the last one, then resume the search.
+        self._clock(centred, fc_c, StubMission(), 2.4)
+        self.assertEqual(centred.state, "FOLLOWING")
+        self.assertEqual(fc_c.params["WPNAV_SPEED"], 1500.0)
+
+    def test_engage_commands_round_trip(self):
+        m = Mission(None)
+        self.assertEqual(command(m, "engage", "1"), "")
+        self.assertTrue(m.target._auto)
+        self.assertEqual(command(m, "lock_s", "3.5"), "")
+        self.assertEqual(m.target._lock_s, 3.5)
+        self.assertEqual(command(m, "hit", "12"), "")
+        self.assertEqual(m.target._hit_mps, 12.0)
+        self.assertEqual(command(m, "engage", "0"), "")
+        self.assertFalse(m.target._auto)
+
     def test_acro_during_the_climb_releases(self):
         fc, mission = FakeFC(), StubMission()
         fc.guided_takeoff = lambda alt: fc.takeoffs.append(alt)

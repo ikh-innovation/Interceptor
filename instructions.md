@@ -94,7 +94,7 @@ diagnostic run, set `WASP_MODEL` to `best.pt` and `USE_ENGINE=0`.
 | Camera connection | CSI sensor ID, ribbon/driver; `CAM_DEV`, `CAM_SENSOR_ID` |
 | Camera modes | `CameraConfig` and `CAM_MODES` in `src/tracker.py`; current IMX219: mode 3 / 1280×960 / 30 FPS, mode 4 / 1280×720 / 60 FPS, mode 0 / 3280×2464 / 21 FPS (8 MP). Frames stay in NVMM memory: `src/hw_capture.py` scales the preview and detection crops on the VIC (`HW_CAPTURE=0` forces the old CPU pipeline, which is also the automatic fallback). A switch only counts once the camera delivers the mode's frame size; the app's Camera row shows what it is delivering |
 | Camera field of view | Measure lens/sensor FOV; set `CAM_HFOV_DEG`, `CAM_VFOV_DEG`, and the 60 FPS crop fractions in `CAM_MODES` |
-| Physical mounting | `MOUNT_TILT_DEG` in `src/flight_config.py`, `CAMERA_MOUNT_DEG` in `src/mission.py`; the camera is fixed at 90°, looking up |
+| Physical mounting | `MOUNT_TILT_DEG` in `src/flight_config.py`, `CAMERA_MOUNT_DEG` in `src/mission.py`; the camera is fixed at 15° above the horizon (`camera-mount-15.png`) |
 | Image rotation | `CAM_FLIP_METHOD`; the image axes must match the body axes |
 | Detector | `WASP_MODEL`, `TARGET_CLASS`; the shipped model has one class named `0` |
 | Target size | `TARGET_WIDTH_M` in `src/flight_config.py`; match the real target width |

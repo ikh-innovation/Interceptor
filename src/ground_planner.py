@@ -512,6 +512,9 @@ class Link:
         self.geometry = None
         self.geom_t0 = 0.0
         self.target_now = None
+        self.auto_engage = False
+        self.lock_s = 2.0
+        self.hit_mps = 20.0
         self._lock = threading.Lock()
         self._stop = False
         self._thread = None
@@ -647,6 +650,33 @@ class Link:
                 self.geom_t0 = time.monotonic()
         return clean
 
+    def set_options(self, raw):
+        """Auto-engage, how long the box must stay locked, and the hit-speed ceiling."""
+        if not isinstance(raw, dict):
+            raise ValueError("options")
+        auto = bool(raw.get("auto"))
+        try:
+            lock_s = float(raw.get("lock_s", 2))
+            hit = float(raw.get("hit", 20))
+        except (TypeError, ValueError):
+            raise ValueError("lock time and hit speed are numbers")
+        if not (0.5 <= lock_s <= 10) or not (5 <= hit <= 25):
+            raise ValueError("lock time 0.5–10 s, hit speed 5–25 m/s")
+        with self._lock:
+            self.auto_engage = auto
+            self.lock_s = lock_s
+            self.hit_mps = hit
+        return dict(auto=auto, lock_s=lock_s, hit=hit)
+
+    def _target_fields(self, lat, lon, alt):
+        with self._lock:
+            auto, lock_s, hit = self.auto_engage, self.lock_s, self.hit_mps
+        return dict(
+            target="%.7f,%.7f,%.1f" % (lat, lon, float(alt)),
+            engage="1" if auto else "0",
+            lock_s="%.2f" % lock_s,
+            hit="%.1f" % hit)
+
     def clear_geometry(self):
         with self._lock:
             self.geometry = None
@@ -767,7 +797,7 @@ class Link:
         if geom is None:
             return {"ok": False, "error": "draw a search area first"}
         lat, lon = position_along(geom, elapsed)
-        sent = self.send_cmd(target="%.7f,%.7f,%.1f" % (lat, lon, float(geom["alt"])))
+        sent = self.send_cmd(**self._target_fields(lat, lon, geom["alt"]))
         if not sent.get("ok"):
             return sent
         return self.send_cmd(go="1")
@@ -843,7 +873,7 @@ class Link:
                 self._pull(host, port)
                 self._push_fence(host)
                 if geom is not None:
-                    self.send_cmd(target="%.7f,%.7f,%.1f" % (lat, lon, alt))
+                    self.send_cmd(**self._target_fields(lat, lon, alt))
             time.sleep(max(0.0, SEND_PERIOD - (time.monotonic() - t0)))
 
     def _pull(self, host, port):
@@ -955,6 +985,8 @@ def _handler(link):
                 elif path == "/api/geometry":
                     clean = link.set_geometry(data)
                     self._json({"ok": True, "geometry": clean})
+                elif path == "/api/options":
+                    self._json({"ok": True, "options": link.set_options(data)})
                 elif path == "/api/go":
                     self._json(link.go())
                 elif path == "/api/abort":
@@ -1148,6 +1180,8 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
   border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
 .row { display:flex; gap:8px; }
 .row > label { flex:1; }
+.check { display:flex; align-items:center; gap:8px; margin:8px 0 4px; font-weight:650; }
+.fine { color:var(--muted); font-size:12px; margin:6px 0 0; }
 .inline { display:flex; gap:8px; align-items:flex-end; }
 .inline input { flex:1; }
 #connect { background:var(--navy); color:#fff; border-radius:8px; padding:8px 12px; font-weight:650; }
@@ -1252,6 +1286,16 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
         </label>
       </div>
       <p id="aim">The drone searches at 40 m.</p>
+      <label class="check"><input id="auto" type="checkbox"> Auto-engage</label>
+      <div class="row">
+        <label>Lock s
+          <input id="lock" type="number" value="2" min="0.5" max="10" step="0.5">
+        </label>
+        <label>Hit m/s
+          <input id="hit" type="number" value="20" min="5" max="25" step="1">
+        </label>
+      </div>
+      <p class="fine">Off: look at the box and hold. On: after the lock time, hit it. Hit speed is the ceiling. The drone uses less while the box is off centre.</p>
     </section>
     <div id="armed">Armed</div>
     <div class="actions">
@@ -1314,6 +1358,16 @@ function pushNumbers() {
   body.speed = speed();
   post("/api/geometry", body).then(showErr);
 }
+function pushOptions() {
+  post("/api/options", {
+    auto: document.getElementById("auto").checked,
+    lock_s: Number(document.getElementById("lock").value || 2),
+    hit: Number(document.getElementById("hit").value || 20)
+  }).then(showErr);
+}
+document.getElementById("auto").addEventListener("change", pushOptions);
+document.getElementById("lock").addEventListener("change", pushOptions);
+document.getElementById("hit").addEventListener("change", pushOptions);
 function hideAsk() { document.getElementById("ask").classList.remove("show"); }
 function showAsk(text) {
   document.getElementById("ask-text").textContent = text;
