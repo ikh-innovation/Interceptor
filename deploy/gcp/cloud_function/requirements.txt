@@ -1,2 +1,0 @@
-google-cloud-firestore>=2.16.0
-google-cloud-aiplatform>=1.38.0

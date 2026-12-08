@@ -1,7 +1,7 @@
 # Seeker: flight controller settings
 
-ArduCopter settings for the Seeker drone (test missions M1–M7): what the app and
-the pilot's takeover need, what the missions read, and what the pilot decides.
+ArduCopter settings for the Seeker drone (Wi-Fi target follower): what the app and
+the pilot's takeover need, and what the pilot decides.
 "Now" is the reference file `deploy/fc/TBS_LUCID_H7_2026-10-28.param` (the TBS LUCID
 H7 read back on 2026-10-28, GPS and compass on).
 
@@ -40,9 +40,9 @@ mission geometry. Change them only knowing what the missions will do.
 | Parameter | Now | Used for |
 | --- | --- | --- |
 | `WPNAV_SPEED` / `WPNAV_SPEED_UP` / `WPNAV_SPEED_DN` | 2000 / 250 / 250 | Speeds the FC flies GUIDED targets and RTL at. |
-| `WPNAV_ACCEL` / `WPNAV_ACCEL_Z` | 500 / 200 | Braking distance: M5's overshoot after its ABORT, M6's stop before the fence. |
+| `WPNAV_ACCEL` / `WPNAV_ACCEL_Z` | 500 / 200 | How hard the FC brakes on RTL and on a stop. |
 | `RTL_ALT` | 1500 | Every mission returns with RTL: at least 15 m before flying home. |
-| `DISARM_DELAY` | 10 s | M1 keeps the props spinning less than this minus 1 s, or the FC disarms first. |
+| `DISARM_DELAY` | 10 s | Armed and still on the ground, the FC disarms itself after this. |
 | `BATT_FS_LOW_ACT` / `BATT_LOW_VOLT` | 1 (LAND) / 10.5 V | The battery check needs the pack at least 0.3 V above the FC's low level. |
 | `FS_GCS_ENABLE` / `FS_GCS_TIMEOUT` | 1 (RTL) / 2 s | M7 (link loss) needs it: the Jetson goes silent and the FC flies home by itself. Missions set it to 0 for ARM and restore it at once. |
 | `FENCE_ENABLE`, `FENCE_TYPE`, `FENCE_ALT_MAX` | 0 | See the last row of section 1. |
@@ -71,10 +71,10 @@ mission geometry. Change them only knowing what the missions will do.
 
 ## 5. The geofence
 
-A polygon drawn or typed on the phone (`~/.config/wasp/geofence.json`). Only **M6** uses it:
-M6 needs the drone inside it to start, and the fence check brakes and sends the drone home (RTL)
-when it gets closer than the fence margin or leaves it. The other missions ignore it. It can't
-be changed while a mission runs. It is the app's fence, not the FC's: keep `FENCE_ACTION = 0`.
+A polygon drawn on the laptop ground planner (`~/.config/wasp/geofence.json`).
+While following, the drone returns home (RTL) if it leaves the polygon or comes
+within 15 m of the edge. The fence cannot be changed while it is following. It
+is the app's fence, not the FC's: keep `FENCE_ACTION = 0`.
 
 ## 6. GPS and compass: required for every flying mission
 
@@ -95,8 +95,8 @@ Compass → Onboard Mag Calibration, outdoors, then reboot).
 | `EK3_SRC1_POSZ` / `EK3_SRC1_YAW` | 1 / 1 | 1 / 1 | Height from the barometer, heading from the compass. |
 | `ARMING_CHECK` | 8524 recommended (adds compass and GPS checks) | 8512 | The FC itself then refuses to arm without them. The app checks GPS anyway. |
 
-The phone's **GPS/Compass** tile reads `YES / YES` only with a 3D fix, at least 6 satellites
-and a healthy compass.
+The ground planner shows the satellite count from the FC. GO still needs a 3D
+fix and an EKF position; the follower refuses to arm without them.
 
 ## 7. Recommended (not blocking)
 
@@ -113,4 +113,5 @@ and a healthy compass.
 2. Restart the app: `systemctl --user restart wasp-tracker`.
 3. Or check from the Jetson: `"$WASP_PY" src/tests/fc_param_check.py` (every line under
    "App, GPS and ARM checks" must read OK), or `scripts/verify-fc-params.py` with the app stopped.
-4. On the phone, open MISSIONS and pick a mission: the checks list what is NOT READY.
+4. On the laptop, `python3 src/ground_planner.py`. Connected, with a GPS
+   position, is the check that used to be the phone's NOT READY list.

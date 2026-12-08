@@ -440,10 +440,9 @@ def banner(intercept):
 
 
 def _banner_seeker_view(env):
+    """Print where the laptop ground planner should connect."""
     if env.get("STREAM", "1").strip().lower() not in ("1", "true", "yes", "on"):
-
-
-
+        print("  drone HTTP API off (--no-stream)", flush=True)
         return
     port = env.get("STREAM_PORT", "8080")
     try:
@@ -451,13 +450,13 @@ def _banner_seeker_view(env):
         addrs = local_ips()
     except Exception:
         addrs = []
-
     if addrs:
         for ip in addrs:
-            pass
-
+            print(f"  drone API  http://{ip}:{port}/"
+                  f"    laptop: python3 src/ground_planner.py", flush=True)
     else:
-        pass
+        print(f"  drone API  http://<jetson-ip>:{port}/"
+              f"    laptop: python3 src/ground_planner.py", flush=True)
 
 
 
@@ -489,12 +488,11 @@ def main():
     ap.add_argument("--no-verify", action="store_true",
                     help="skip the RC-override acceptance check")
     ap.add_argument("--stream-port", type=int, metavar="N",
-                    help="port for the remote seeker view (default 8080).  The "
-                         "annotated detection frame is served as MJPEG over "
-                         "HTTP; open http://<jetson-ip>:N/ in a browser on any "
-                         "device on the same WiFi.")
+                    help="port for the drone HTTP API (default 8080).  The "
+                         "laptop ground planner on the same Wi-Fi connects to "
+                         "http://<jetson-ip>:N/ for /state, /cmd and the camera.")
     ap.add_argument("--no-stream", action="store_true",
-                    help="do not serve the seeker view over WiFi at all")
+                    help="do not serve the drone HTTP API over Wi-Fi")
     args = ap.parse_args([a for a in sys.argv[1:] if a != "--"])
 
     direct = not args.router
@@ -556,7 +554,7 @@ def main():
         die(f"FC serial '{FC_DEV}' not found — is the flight controller plugged in?")
 
     if not Path(CAM_DEV).exists():
-        # Tracker still serves the phone UI and shows that the camera is missing.
+        # The HTTP API stays up and /state reports that the camera is missing.
         os.environ["WASP_NO_CAMERA"] = "1"
 
     if not YOLO_PY.exists():

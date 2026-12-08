@@ -39,9 +39,9 @@ def shrink_to(img, w, h):
 
 
 
-# Phone commands the mission answers (mission.phone_command); every other key
-# the HTTP server accepts is the tracker's own (detection, camera).
-MISSION_KEYS = ("abort", "fence", "msn")
+# Ground-planner commands the mission answers (mission.command); every other
+# key the HTTP server accepts is the tracker's own (detection, camera).
+MISSION_KEYS = ("abort", "fence", "target", "go", "clear")
 TRACKER_KEYS = ("mode", "sens", "sky", "follow", "cam", "engine", "stabilization")
 
 class SkyDetector:
@@ -1464,7 +1464,7 @@ class DroneTracker:
         m = getattr(self.ap, "mission", None)
         if m is None:
             return "mission app not running (WASP_APP=mission, FC linked?)"
-        return mission_mod.phone_command(m, key, value, perf_counter())
+        return mission_mod.command(m, key, value)
 
     def _save_detection_default(self, key):
         if key == "cam":
@@ -1805,9 +1805,7 @@ class DroneTracker:
                                           quality=self.stream_quality,
                                           fps=self.stream_fps,
                                           state_get=self.state_snapshot,
-                                          command=self._command,
-                                          console_get=console_since,
-                                          data_dir=str(_DATA_DIR)).start()
+                                          command=self._command).start()
             except OSError as exc:
 
 
@@ -1820,7 +1818,7 @@ class DroneTracker:
         period = self.skip_frames + 1
 
         if cap is None:
-            # The phone UI and flight commands stay up while the CSI port is dead.
+            # /state and /cmd stay up while the CSI port is dead.
             try:
                 while True:
                     sleep(0.5)
@@ -2254,21 +2252,7 @@ if __name__ == "__main__":
 
     os.environ.setdefault("TARGET_KIND", "DRONE")
 
-    _uploader = None
-    if os.environ.get("GCP_PROJECT"):
-        try:
-            from log_uploader import LogUploader
-            _uploader = LogUploader(
-                project=os.environ["GCP_PROJECT"],
-                jetson_id=os.environ.get("JETSON_ID", "unknown"))
-            _uploader.start()
-        except Exception as _exc:
-            print(f"[cloud] LogUploader failed to start: {_exc}")
-            _uploader = None
-
     _commander = commander_from_env(log_dir=str(_DATA_DIR))
-    if _uploader is not None:
-        _commander.set_log_uploader(_uploader)
 
     DroneTracker(
         model_path   = model_pth,

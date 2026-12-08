@@ -1,8 +1,8 @@
 """Geofence: a polygon of GPS points the drone must stay inside.
 
-The Seeker missions that use it (M6) brake and fly home (RTL) before the edge
-(seeker_missions.py).  The polygon is drawn or typed on the phone and kept in
-~/.config/wasp/geofence.json.
+The WiFi target follower returns home (RTL) when the drone leaves the polygon
+or comes within its margin of the edge.  The polygon is drawn on the laptop
+ground planner and kept in ~/.config/wasp/geofence.json.
 """
 import math
 

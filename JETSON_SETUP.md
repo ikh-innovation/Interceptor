@@ -1,9 +1,10 @@
 # Jetson Setup: Complete Guide (for Claude or a human)
 
 **Purpose:** Set up a brand-new Jetson Orin Nano Super to fly the Interceptor
-drone in Seeker mode (the test missions M1–M7), with the GCP cloud dashboard and
-Firestore flight logging. This is the `seeker` branch: WASP, ASTERIX, the RFD
-radio and the ground planner are not part of it. Every step is here. Follow in order.
+drone in Seeker mode: the Jetson serves port 8080 and the laptop ground planner
+sends the target. This is the `seeker` branch: WASP, ASTERIX, the RFD radio,
+the phone UI and the GCP upload are not part of it. Every step is here. Follow
+in order.
 
 **Reference hardware:**
 - Jetson Orin Nano Super (JetPack 6 / Jetson Linux R36.5.2)
@@ -14,8 +15,7 @@ radio and the ground planner are not part of it. Every step is here. Follow in o
 **Network:**
 - Jetson WiFi IP: `192.168.205.160` (field network)
 - Laptop IP: `192.168.205.172`
-- GCP relay: `34-76-37-31.sslip.io`
-- Dashboard password: ask the team (user: `pilot`)
+- Both must be on that Wi-Fi. The planner discovers the Jetson on port 8080.
 
 ---
 
@@ -207,7 +207,7 @@ mkdir -p ~/.config/wasp
 cp deploy/wasp-config/*.json ~/.config/wasp/
 ```
 
-Otherwise, skip this and configure in the UI after first start.
+Otherwise, skip this. The tracker uses its built-in detection defaults.
 
 ---
 
@@ -220,8 +220,10 @@ cd "$PROJECT_ROOT/src"
 WASP_YOLO_PY="$WASP_PY" ./start-wasp.sh
 ```
 
-Open `http://<JETSON_IP>:8080/` on a phone/laptop on the same network. You
-should see live video and controller status. Press Ctrl-C to stop.
+On the laptop, same Wi-Fi: `python3 src/ground_planner.py` and open
+http://127.0.0.1:9002. You should see **connected** and the camera. Port 8080
+on the Jetson is the API (`/hello`, `/state`), not a page to fly from. Press
+Ctrl-C to stop.
 
 If manual start fails, fix the issue before proceeding — the service will have
 the same problem but with less-visible error output.
@@ -299,81 +301,15 @@ Expected: JSON with `linked`, `fc_mode`, `cam_frame`, etc.
 
 ---
 
-## Phase 10: GCP cloud dashboard registration
+## Phase 10: No cloud relay on this branch
 
-Register this Jetson with the cloud relay so it appears on the dashboard.
-Pick a unique name (lowercase, hyphens OK, e.g. `wasp-01`, `wasp-02`):
-
-```bash
-cd "$PROJECT_ROOT"
-sudo deploy/gcp/jetson/install-frpc.sh --name wasp-01
-```
-
-It will prompt for the dashboard password. Expected output:
-
-```
-[ok] Jetson 'wasp-01' registered and the Interceptor UI is already up.
-     Dashboard: https://34-76-37-31.sslip.io/
-     Direct:    https://wasp-01.34-76-37-31.sslip.io/
-```
+The phone UI, Firestore upload and `deploy/gcp/` are not on `seeker`. The
+laptop ground planner talks to port 8080 on the same Wi-Fi. While the drone is
+armed the Jetson keeps a local `control_*.csv` only.
 
 ---
 
-## Phase 11: Firestore flight logging (GCP)
-
-This uploads battery telemetry and flight metadata to GCP Firestore in real time.
-
-### 11a. One-time setup (done once for the whole project, not per Jetson)
-
-**These two commands only need to run once, from any machine with gcloud:**
-
-```bash
-# Grant Firestore access to the Jetson service account
-gcloud projects add-iam-policy-binding ikh-drone-cloud \
-  --member="serviceAccount:jetson-log-writer@ikh-drone-cloud.iam.gserviceaccount.com" \
-  --role="roles/datastore.user"
-
-# Create the key file
-gcloud iam service-accounts keys create jetson-key.json \
-  --iam-account=jetson-log-writer@ikh-drone-cloud.iam.gserviceaccount.com
-```
-
-**DONE ALREADY** as of 2026-11-11. The key file is at
-`$PROJECT_ROOT/jetson-key.json` on the current Jetson. Copy it to new Jetsons
-(it is gitignored — never commit it).
-
-### 11b. Per-Jetson setup
-
-Copy the key file to the new Jetson:
-
-```bash
-# From laptop or another Jetson:
-scp jetson-key.json iknowhow@<NEW_JETSON_IP>:~/Documents/Interceptor/
-```
-
-Add the GCP environment variables to the service override:
-
-```bash
-cat >> "$HOME/.config/systemd/user/wasp-tracker.service.d/runtime.conf" <<CONF
-Environment="GCP_PROJECT=ikh-drone-cloud"
-Environment="JETSON_ID=wasp-01"
-Environment="GOOGLE_APPLICATION_CREDENTIALS=$PROJECT_ROOT/jetson-key.json"
-CONF
-```
-
-**Change `JETSON_ID=wasp-01` to this drone's unique name** (same name used in
-`install-frpc.sh`).
-
-Reload and restart:
-
-```bash
-systemctl --user daemon-reload
-systemctl --user restart wasp-tracker.service
-```
-
----
-
-## Phase 12: Reboot test
+## Phase 11: Reboot test
 
 This is the most important step. **Reboot the Jetson:**
 
@@ -398,16 +334,13 @@ print('Mode:', j.get('fc_mode','--'))
 "
 ```
 
-2. **From the cloud dashboard**: open `https://34-76-37-31.sslip.io/` — the
-   drone card should appear within ~30 seconds of the Jetson being up. Camera
-   and Controller should show "connected".
-
-3. **From a phone on any network**: open the cockpit URL
-   `https://wasp-01.34-76-37-31.sslip.io/` — live video, controller status.
+2. **From the laptop** (same Wi-Fi): `python3 src/ground_planner.py` and open
+   http://127.0.0.1:9002 — status **connected**, camera picture live. See
+   `HOW-TO-FLY-el-seeker.md`.
 
 ---
 
-## Phase 13: Run the test suite
+## Phase 12: Run the test suite
 
 ```bash
 cd "$PROJECT_ROOT"
@@ -417,8 +350,8 @@ cd "$PROJECT_ROOT"
 Or individually:
 
 ```bash
-"$WASP_PY" src/tests/test_seeker_missions.py
-"$WASP_PY" src/tests/test_flight_logging.py
+"$WASP_PY" src/tests/test_wifi_target.py
+"$WASP_PY" src/tests/test_ground_planner.py
 "$WASP_PY" src/tests/test_camera_modes.py
 ```
 
@@ -426,40 +359,20 @@ All must pass.
 
 ---
 
-## Phase 14: Bench test (props OFF!)
+## Phase 13: Bench check (props OFF)
 
-**Outdoors, props OFF:**
+**Outdoors, props OFF.** Do not press GO.
 
-1. Power up flat on a level surface. Wait for GPS / compass **YES / YES** on the phone.
+1. Power up flat. On the laptop planner, GPS shows satellites and the FC mode
+   is ALT_HOLD. The camera picture is live.
 2. Mode switch **UP** (ALT_HOLD). Throttle stick **DOWN**. Arm switch down.
-3. Draw a geofence (Geofence button) around the spot.
-4. MISSIONS → **M2 GCS & link** → START: telemetry, commands, RC and video must all pass.
-5. MISSIONS → **M1 Start-up & shut-down** → START: the ARM-block self-test refuses
-   ARM, then the app arms by itself, the motors spin for the set time and it disarms.
-   The result screen must read **PASS**.
-6. Start M1 again and, while the motors spin, move the mode switch **UP → MIDDLE**:
-   the mission must stop sending commands at once ("the pilot has control").
+3. Draw a point on the map. The planner must show a target and the status
+   stays connected. Clear it. Do not press GO with props on.
 
-If any step fails, **do not fly.** Debug with:
+If the planner stays on **lost** or **no drone**, do not fly. Debug with:
 
 ```bash
 journalctl --user -u wasp-tracker -f
-```
-
----
-
-## Phase 15: Seeker missions in SITL (optional)
-
-Fly the real app's missions against ArduCopter SITL with the real FC parameters
-(M1–M7, ABORT, pilot takeover, blocked ARM, wind and a heavy side). Build SITL once:
-
-```bash
-git clone --depth 1 --branch Copter-4.6.2 --recurse-submodules --shallow-submodules \
-  https://github.com/ArduPilot/ardupilot.git ~/ardupilot
-cd ~/ardupilot && python3 ./waf configure --board sitl && python3 ./waf copter
-cd "$PROJECT_ROOT/src/tests"
-"$WASP_PY" sitl_seeker_missions.py -k M3 -j 1   # names containing "M3"
-"$WASP_PY" sitl_seeker_missions.py              # every scenario, 3 at a time
 ```
 
 ---
@@ -470,7 +383,7 @@ cd "$PROJECT_ROOT/src/tests"
 |---------|---------|-------|
 | `nvargus-daemon` (system) | CSI camera driver | `sudo systemctl status nvargus-daemon` |
 | `wasp-tracker` (user) | Interceptor app | `systemctl --user status wasp-tracker` |
-| `frpc` (system) | Cloud tunnel | `sudo systemctl status frpc` |
+| laptop `ground_planner.py` | Map, camera, GO / ABORT | http://127.0.0.1:9002 |
 
 **Restart everything after code changes:**
 
@@ -498,14 +411,13 @@ sudo journalctl -u nvargus-daemon -n 50
 
 - [ ] Props tight, arms locked
 - [ ] Battery charged, voltage above 12.0 V (3S) / 16.0 V (4S)
-- [ ] GPS lock: phone UI shows YES / > 8 sats
-- [ ] Compass: phone UI shows YES
-- [ ] Camera: live video in the phone UI
-- [ ] FC linked: phone UI shows mode (ACRO / STABILIZE / ALT_HOLD)
+- [ ] GPS lock: planner shows satellites and a position on the map
+- [ ] Compass healthy (EKF position, not only a satellite count)
+- [ ] Camera: live picture in the planner
+- [ ] FC linked: planner shows the mode (ALT_HOLD before GO)
 - [ ] Mode switch DOWN = ACRO, MIDDLE = STABILIZE, UP = ALT_HOLD
-- [ ] Geofence drawn on the phone (Geofence button)
-- [ ] Pilot can take over at any time: switch UP → MIDDLE, or ACRO + throttle > 70% / CH8
-- [ ] M1 and M2 passed on the ground today
+- [ ] Geofence drawn on the planner if the flight should stay inside one
+- [ ] Pilot can take over at any time: mode switch UP → MIDDLE
 - [ ] Wind < 5 m/s for first flights
 
 ---
@@ -516,9 +428,9 @@ sudo journalctl -u nvargus-daemon -n 50
 |---------|-----|
 | Camera black | `sudo systemctl restart nvargus-daemon && systemctl --user restart wasp-tracker` |
 | FC not linked | Check USB cable, `ls /dev/ttyACM*`, restart service |
-| Not on cloud dashboard | `sudo journalctl -u frpc -n 50` — check token/network |
-| Mission START stays grey | The mission screen lists what is NOT READY (GPS, battery, switch, fence…) |
-| Pilot can't take over | Switch UP → MIDDLE, or ACRO + throttle > 70% / CH8 |
+| Planner says no drone | Same Wi-Fi, `curl http://<jetson>:8080/hello`, or `--drone <ip>` |
+| GO refused | The planner prints the drone's reason (no GPS, no target, already following) |
+| Pilot can't take over | Mode switch UP → MIDDLE (off GUIDED) |
 
 ---
 
@@ -528,10 +440,8 @@ sudo journalctl -u nvargus-daemon -n 50
 |----------|---------------|
 | `instructions.md` | Detailed hardware tuning (camera modes, FOV, FC env vars, SITL) |
 | `controller-settings.md` | Every FC parameter the app depends on and why |
-| `HOW-TO-FLY-el-seeker.md` | Flight procedure for the missions (Greek) |
+| `HOW-TO-FLY-el-seeker.md` | Pull, same Wi-Fi, `python3 src/ground_planner.py` |
 | `PROJECT-STATUS.md` | What is on this branch and how it fits together |
-| `deploy/gcp/README.md` | First-time GCP relay VM setup (Terraform, Caddy, frps) |
-| `deploy/gcp/NEW_JETSON.md` | Quick 3-step cloud registration (subset of this doc) |
 | `deploy/fc/TBS_LUCID_H7_2026-10-28.param` | Reference FC parameter file |
 | `deploy/wasp-config/detection.json` | Detection settings (camera mode, sky gate, engine) |
 | `src/VIDEO_STABILIZATION.md` | Video stabilization details |

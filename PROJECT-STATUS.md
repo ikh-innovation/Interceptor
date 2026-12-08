@@ -1,15 +1,17 @@
 # Interceptor: project status (branch `seeker`, 2026-12-08)
 
-The `seeker` branch, cut from `virgin` at `d1cc3f7`. Everything WASP-related,
-ASTERIX, the RFD link, the ground planner, the SEEK flight, the hover tracker
-(IDLE, PUSH, AI, ENGAGE) and SafeDown have been removed. What remains is:
+The `seeker` branch, cut from `virgin` at `d1cc3f7`. WASP, ASTERIX, the RFD
+link, the SEEK flight, the hover tracker and SafeDown are gone. The M1–M7
+phone missions, the phone UI and the GCP upload were removed after that. What
+remains is:
 
-* **Seeker test missions M1–M7** (GUIDED, started from the phone).
+* **Wi-Fi target follower** (`wifi_target.py`): GUIDED, armed from the laptop.
+* **Laptop ground planner** (`ground_planner.py`): map, camera, GO / ABORT.
 * **Detection / camera** (YOLO / TensorRT, sky mask, follower, preview stabilization).
-* **Geofence** (M6 only).
+* **Geofence** (RTL inside 15 m of the edge, or outside).
 * **ABORT** (RTL at any time).
-* **Pilot takeover** (switch moved, or ACRO + throttle ≥ 70 % / CH8).
-* **Cloud** (Firestore flight logs, dashboard, Greek reports — shared with WASP Jetsons).
+* **Pilot takeover** (mode switch off GUIDED).
+* **Local control CSV** while armed. No Firestore, no cloud relay.
 
 The operating procedures:
 
@@ -17,10 +19,8 @@ The operating procedures:
 | --- | --- |
 | `instructions.md` | Moving the app to a new Jetson |
 | `JETSON_SETUP.md` | Jetson setup from scratch |
-| `LTE-STICK-SETUP.md` | LTE stick for the cloud link |
 | `controller-settings.md` | Every FC parameter the app relies on |
-| `HOW-TO-FLY-el-seeker.md` | M1–M7 flight procedure (Greek) |
-| `deploy/gcp/README.md`, `deploy/gcp/NEW_JETSON.md` | Cloud relay and dashboard |
+| `HOW-TO-FLY-el-seeker.md` | Pull on the drone, same Wi-Fi, planner on the laptop |
 | `src/VIDEO_STABILIZATION.md` | Preview stabilization |
 
 ---
@@ -34,7 +34,7 @@ GUIDED commands). The operator uses a phone web app served by the Jetson; a pilo
 with an RC transmitter can always take the drone back.
 
 ```
- Phone ──HTTP :8080 (Wi-Fi, or HTTPS via GCP relay)──► Jetson ◄── MAVLink (USB) ──► FC (ArduCopter)
+ Laptop ground planner ──HTTP :8080 (same Wi-Fi)──► Jetson ◄── MAVLink (USB) ──► FC (ArduCopter)
                                                         │
                                                         └── CSI camera (90°, up) → YOLO / TensorRT
 ```
@@ -56,94 +56,72 @@ with an RC transmitter can always take the drone back.
 `wasp-tracker.service` (systemd user unit) → `src/start-wasp.sh` → `src/run.py`
 → `src/tracker.py`.
 
-Logs: `~/wasp-logs/wasp-tracker.log` (console), `src/data/` (flight CSVs,
-events, metadata, battery). Saved settings: `~/.config/wasp/*.json`.
+Logs: `~/wasp-logs/wasp-tracker.log` (console) and, while armed, a local
+`control_*.csv`. Saved settings: `~/.config/wasp/detection.json` and
+`geofence.json`.
 
 ### 3.1 Source map (`src/`)
 
 | Module | Lines | Role |
 | --- | ---: | --- |
-| `tracker.py` | 2299 | Main loop: camera capture (CPU or NVMM/VIC via `hw_capture.py`), sky mask, YOLO/TensorRT detection, Kalman tracking, template follower, HUD, recording, phone command dispatch |
-| `fc_control.py` | 3621 | FC link: `ArduPilotAcro` (MAVLink), `BetaflightAcro` (MSP), `OfflineBackend`; control laws; `AcroCommander` (50 Hz TX loop, mission gate, CSV/Firestore log rows) |
-| `mission.py` | 176 | `Mission`: two phases (PILOT, MISSION), phone commands (`msn`, `abort`, `fence`), saved detection defaults |
-| `seeker_missions.py` | 1826 | Seeker test missions M1–M7: GUIDED scripts, pre-flight checks, geofence (M6), altitude limit, RTL abort, pilot takeover, per-run CSV, M7 app restart/resume |
-| `geofence.py` | 88 | Polygon fence: inside/outside and distance to the edge |
-| `follower.py` | 257 | Template (NCC) follower that bridges detection gaps |
-| `video_stabilization.py` | 248 | Optical-flow / gyro preview stabilization (preview only) |
-| `hw_capture.py` | 218 | NVMM capture, VIC-scaled preview and detection crops |
-| `mjpeg_stream.py` | 552 | HTTP server: phone UI, MJPEG, `/state`, `/cmd`, flight log list and download, control lease |
-| `mission_ui.html` | 1678 | The phone app (single page): Detection, MISSIONS, Geofence, ABORT |
-| `flight_config.py` | 175 | Mode table (`sky`), camera tilt, target width, model; `--shell` for the launcher |
-| `flight_logging.py` | 270 | Per-flight CSV + events + metadata, battery log |
-| `log_uploader.py`, `console_log_uploader.py` | 307 | Firestore upload |
-| `flight_report.py` | 156 | Flight summary |
-| `run.py`, `start-wasp.sh`, `start-wasp-sky.sh`, `wasp-tracker.service` | | Launch chain |
+| `tracker.py` | Camera capture, sky mask, YOLO/TensorRT, Kalman, template follower, recording. Mission keys go to `mission.command` |
+| `fc_control.py` | FC link (`ArduPilotAcro`, MSP, offline). 50 Hz TX loop. Local `control_*.csv` while armed |
+| `mission.py` | Phases PILOT / FOLLOWING. Commands `abort`, `fence`, `target`, `go`, `clear` |
+| `wifi_target.py` | GUIDED follower: arm, takeoff, velocity approach, hover when the target is stale, RTL when it is lost |
+| `ground_planner.py` | Laptop UI: subnet discovery, Leaflet draw tools, proxied camera, GO / ABORT |
+| `geofence.py` | Polygon: inside/outside and distance to the edge |
+| `follower.py` | Template (NCC) follower that bridges detection gaps |
+| `video_stabilization.py` | Optical-flow / gyro preview stabilization (preview only) |
+| `hw_capture.py` | NVMM capture, VIC-scaled preview and detection crops |
+| `mjpeg_stream.py` | Drone HTTP API: `/hello`, `/state`, `/stream`, `/snapshot`, `/cmd` |
+| `flight_config.py` | Mode table (`sky`), camera tilt, target width, model |
+| `run.py`, `start-wasp.sh`, `start-wasp-sky.sh`, `wasp-tracker.service` | Launch chain |
 
-## 4. Flight: test missions M1–M7
+## 4. Flight
 
-Scripted GUIDED flights for the client's safety demonstration, started from
-MISSIONS on the phone. Each has a description, a side-view profile, READY /
-NOT READY with reasons, saved settings, a live view, ABORT · RTL, and a
-PASS / FAIL result written to `src/data/seeker_missions/*.csv`.
+The laptop sends `target=lat,lon,alt` at about 5 Hz. GO arms in GUIDED (GPS
+fix and EKF position required), climbs to 10 m, and flies 15 m below the
+target altitude, clamped to 8–118 m. A point holds. A line ping-pongs. A
+circle orbits. No update for 5 s hovers; no update for 15 s returns home.
+ABORT, the geofence margin (15 m) and the 120 m cap also return home. The
+pilot takes over by leaving GUIDED with the mode switch.
 
-| | Mission | What it does |
-| --- | --- | --- |
-| M1 | Start-up & shut-down | Ground: arm by itself, props spin X s, disarm; a failed check blocks ARM |
-| M2 | GCS & link | Ground: telemetry, commands, RC, video timing |
-| M3 | Altitude ladder | Up to height 1, hold, height 2, hold, RTL |
-| M4 | Automatic route | Up, a straight line at an angle and heading to a slant distance, RTL |
-| M5 | Abort test | Climb toward 200 m, automatic ABORT at 100 m (BRAKE), hover, RTL |
-| M6 | Geofence test | Up, a line at the fence: stop before it, alarm, RTL (only M6 uses the fence) |
-| M7 | Link-loss test | Up, a line, RESTART APP: the FC must RTL by itself; the app comes back and shows the result |
+## 5. Drone API and laptop
 
-Lines and climbs are velocity targets along a straight line with GPS
-cross-track correction (never more than 3 m off). Limits that no screen can
-switch off: the altitude limit (NOTAM, default 120 m), the geofence for M6,
-and the pre-flight checks (GPS, battery, FC link, RC, fence, route, FC settings).
-
-## 5. Phone app
-
-Served by `mjpeg_stream.py` on port 8080: `/` the UI, `/stream` MJPEG,
-`/snapshot`, `/state` JSON, `/cmd?<key>=<value>&c=<client>` commands, `/console`,
-`/logs` (list, convert, delete). One client at a time holds the control lease.
-
-* Top tiles: FC mode, GPS / compass, detector; battery.
-* Tools: Detection, MISSIONS, Geofence; ABORT.
-* Mission HUD: live step, altitude bar, ABORT · RTL, PASS / FAIL result.
-* ☰ menu: logo, Detection entry, camera angle (90° · fixed).
-* Geofence editor: map, draw / circle / points, save.
+`mjpeg_stream.py` on port 8080: `/hello`, `/state`, `/stream`, `/snapshot`,
+`/cmd?<key>=<value>&c=<client>`. One client at a time holds the control lease.
+The laptop planner binds http://127.0.0.1:9002 and proxies the camera. It
+scans the local /24 (never wider) for `service: seeker-drone`. Map tiles and
+Leaflet are cached in `~/.cache/wasp-planner`.
 
 ## 6. Configuration
 
 | Where | What |
 | --- | --- |
 | `src/flight_config.py` | Mode `sky`: 90° tilt, target width, lean / PN gains, model |
-| Environment (`runtime.conf` drop-in) | `FC_DEV`, `FC_BAUD`, `CAM_*`, `WASP_MODEL`, `WASP_APP`, `CONTROL_LAW`, `CONTROL_AXES`, `FC_STEER_MODES`, `STREAM_*`, `CV_THREADS`, `GCP_PROJECT`, `JETSON_ID` |
-| `~/.config/wasp/` | `detection.json`, `geofence.json`, `seeker_missions.json` |
+| Environment (`runtime.conf` drop-in) | `FC_DEV`, `FC_BAUD`, `CAM_*`, `WASP_MODEL`, `WASP_APP`, `CONTROL_LAW`, `CONTROL_AXES`, `FC_STEER_MODES`, `STREAM_*`, `CV_THREADS` |
+| `~/.config/wasp/` | `detection.json`, `geofence.json` |
 | `deploy/wasp-config/` | Reference copy of `detection.json` |
 | `deploy/fc/` | FC parameter file and udev rule |
 | `models.sha256` | Checksums of the shipped weights and engines |
 
-## 7. Cloud
+## 7. Logs
 
-`deploy/gcp/`: Terraform for a GCP VM running Caddy + frps. An `frpc` sidecar
-on each Jetson tunnels the UI out. Flight rows, events and the console log go to
-Firestore. The cloud setup is shared with WASP Jetsons and was not changed on
-this branch.
+No cloud upload. `AcroCommander` writes `control_*.csv` from arm to disarm
+(control sticks plus the mission columns). The Firestore flight log, battery
+log and report were removed.
 
 ## 8. Tests
 
-All tests are standalone scripts in `src/tests/` (run with `python3 <file>`).
-Simulators: `fake_fc.py`, `sitl_physics.py`; ArduCopter SITL driver:
-`sitl_seeker_missions.py` (needs `~/ardupilot` built; see `instructions.md`).
-Hardware checks: `fc_check.py`, `fc_param_check.py`, `check_modes.py`,
-`cameraTest.py`.
+Standalone scripts in `src/tests/` (`python3 <file>`). The follower and the
+planner: `test_wifi_target.py`, `test_ground_planner.py`. Hardware checks:
+`fc_check.py`, `fc_param_check.py`, `check_modes.py`, `cameraTest.py`.
 
 ## 9. Branches
 
 | Branch | State |
 | --- | --- |
-| `seeker` | **This branch**: Seeker only, M1–M7 test missions |
+| `seeker` | **This branch**: Wi-Fi target follower and the laptop ground planner |
 | `virgin` | The snapshot before the split: WASP + Seeker (SEEK / ASTERIX / RFD) + ground planner |
 | `main`, others | Older lines of work |
 
@@ -160,4 +138,6 @@ Hardware checks: `fc_check.py`, `fc_param_check.py`, `check_modes.py`,
 * From `fc_control.py`: WASP guidance, ADS-B, SafeDown wrappers, the launch/catch/idle steering
 * From `mission_ui.html`: WASP panel, SEEK/ENGAGE, ASTERIX tile, hover controls, test mode, mode switching
 * Infra names kept (env vars, paths, service name): `WASP_*`, `wasp-tracker`, `~/.config/wasp/`, etc.
-* `deploy/gcp/` left unchanged (shared with WASP Jetsons)
+* `seeker_missions.py`, `mission_ui.html`, `flight_logging.py`, `log_uploader.py`, `console_log_uploader.py`, `flight_report.py`
+* `deploy/gcp/` (relay, Firestore, dashboard)
+* Tests: `test_seeker_missions.py`, `test_flight_logging.py`, `test_logs_only.py`, `test_ui_browser.py`, `sitl_seeker_missions.py`

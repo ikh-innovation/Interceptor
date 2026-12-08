@@ -1,120 +1,77 @@
-# SEEKER: πώς πετάμε (αποστολές M1–M7)
+# Fly the seeker over Wi-Fi
 
-Αυτός ο κλάδος (`seeker`) έχει μόνο τις δοκιμαστικές αποστολές M1–M7. Δεν υπάρχει
-ASTERIX, RFD ή ground planner. Η κάμερα κοιτάει στα 90° (πάνω) και ανιχνεύει, αλλά
-δεν πετάει προς τον στόχο (δεν υπάρχει SEEK ή AI).
+The Jetson flies GUIDED toward a target the laptop sends over Wi-Fi. The laptop
+and the drone have to be on the same network. The drone listens on port 8080.
+There is no phone UI and no cloud upload.
 
----
+The drone arms itself in GUIDED, climbs to 10 m, then flies 15 m below the
+target altitude (never below 8 m, never above 118 m). A target that stops
+updating makes it hover after 5 s and return home after 15 s. ABORT is RTL.
+Leaving a drawn geofence, or coming within 15 m of its edge, is also RTL.
 
-## ΓΡΗΓΟΡΗ ΑΝΑΦΟΡΑ — τι γίνεται σε κάθε περίπτωση
+## On the drone
 
-**Πιλότος παίρνει τον έλεγχο**
-- **ΠΑΝΩ → ΜΕΣΗ** (STABILIZE, γκάζι στη μέση) — σε οποιαδήποτε φάση
-- **ACRO + γκάζι ≥ 70 % + κουμπί CH8** — πλήρης ACRO ανάληψη
-- **0 ms** καθυστέρηση: η αποστολή δεν στέλνει τίποτα άλλο
+```bash
+cd ~/Documents/wasp          # the Jetson checkout; use its real path
+git checkout seeker
+git pull
+systemctl --user restart wasp-tracker
+```
 
-**ABORT (κόκκινο κουμπί στο κινητό)**
-- **RTL** → πίσω στο σημείο απογείωσης → αυτόματη προσγείωση
-- Αν δεν μπορεί RTL (χωρίς GPS): LAND στη θέση του
+The tracker prints `drone API http://<jetson-ip>:8080/`. Check it on the Jetson:
 
-**Geofence (μόνο στο M6)**
-- **BRAKE** (σκληρό stop) → **RTL** (πίσω στο σπίτι) → προσγείωση
+```bash
+curl --fail http://127.0.0.1:8080/hello
+```
 
-**Jetson / πομπός πεθαίνει**
-- Jetson crash → FC failsafe RTL σε ~2 s (`FS_GCS_ENABLE`)
-- Πομπός off → radio failsafe RTL σε ~1 s (`FS_THR_ENABLE`)
-- **Τελευταία λύση:** arm switch ΠΑΝΩ-ΚΑΤΩ = μοτέρ OFF (μόνο αν πάει σε άνθρωπο)
+## On the laptop
 
----
+Same Wi-Fi as the drone.
 
-## Πλήρωμα
+```bash
+cd ~/Desktop/dev/Interceptor
+git checkout seeker
+git pull
+python3 src/ground_planner.py
+```
 
-| Ρόλος | Ποιος | Τι κάνει |
-| --- | --- | --- |
-| **Π** | Πιλότος | Πομπός, διακόπτης mode: παίρνει το drone όποτε χρειαστεί |
-| **Χ** | Χειριστής | Κινητό: αποστολή, ABORT |
+Open http://127.0.0.1:9002
 
-## Ο διακόπτης mode (κανάλι 6)
+The page probes the local /24 for something answering on port 8080 with
+`service: seeker-drone`. If it does not find the drone, type the Jetson IP and
+press Connect.
 
-| Θέση | Mode | Πότε |
-| --- | --- | --- |
-| **ΠΑΝΩ** | ALT_HOLD | **Εκεί πριν από κάθε αποστολή.** Χωρίς αυτό η αποστολή δεν κάνει ARM. |
-| **ΜΕΣΗ** | STABILIZE | **«Το παίρνω»**: ΠΑΝΩ → ΜΕΣΗ, σε οποιαδήποτε φάση |
-| **ΚΑΤΩ** | ACRO | **Ανάληψη πιλότου**: ΚΑΤΩ + γκάζι ≥ 70 % + κουμπί CH8 → πλήρης ACRO έλεγχος |
+```bash
+python3 src/ground_planner.py --drone 192.168.x.x
+```
 
-**Γκάζι: ΚΑΤΩ στο έδαφος, ΜΕΣΗ μόλις σηκωθεί.** Το FC δεν κάνει ARM με το γκάζι πάνω
-(«Throttle not neutral», ακόμα και σε GUIDED). Στον αέρα το GUIDED αγνοεί τα sticks, αλλά
-τη στιγμή που το παίρνεις (STABILIZE) το γκάζι στη μέση είναι περίπου αιώρηση: με το γκάζι
-κάτω πέφτει. Μέχρι να το ανεβάσεις, το κινητό γράφει με κόκκινο **«THROTTLE TO MIDDLE»**.
+## Before GO
 
-## Τι φαίνεται στο κινητό
+1. Status reads **connected**. GPS has a fix. The camera picture is live.
+2. Draw a **point**, a **line**, or a **circle**. Set the target altitude and,
+   for a line or circle, the speed. The moving marker is the target the drone
+   is being sent, five times a second.
+3. Optional: draw a **fence** (at least three corners, Finish). The drone must
+   be inside it. Clear fence removes it. The fence cannot be changed while it
+   is following.
+4. Optional, while the laptop still has internet: **Cache map** stores the
+   satellite tiles around the screen (`~/.cache/wasp-planner`).
+5. Pilot: transmitter on, mode switch **up** (ALT_HOLD), throttle **down**.
 
-- Πάνω: **FC mode**, **GPS / πυξίδα** (π.χ. «14 sat / YES»), **μπαταρία**.
-- **Μπαταρία**: πράσινη ≥ 50 %, κίτρινη 25–50 %, κόκκινη < 25 % ή κάτω από το όριο
-  του FC, αναβοσβήνει < 15 %. Γκρι με «!» = δεν είναι συνδεδεμένη (το FC τροφοδοτείται
-  από USB).
-- Τέσσερα κουμπιά: **Detection**, **Flight**, **MISSIONS** (οι δοκιμές M1–M7), **Geofence**.
-- Μεγάλο κόκκινο: **ABORT** (RTL σε κάθε στιγμή).
+## GO and ABORT
 
-## ΠΡΙΝ ΤΗΝ ΠΤΗΣΗ
+**GO** arms in GUIDED, climbs, and follows. **ABORT** returns home and lands.
+After it disarms, GO can be used again.
 
-1. **GPS / πυξίδα** πράσινο (YES / YES), **μπαταρία** πράσινη.
-2. **Geofence** σχεδιασμένο (μόνο αν θα τρέξει M6), το drone μέσα.
-3. Πιλότος: πομπός ανοιχτός, **διακόπτης ΠΑΝΩ**, **γκάζι ΚΑΤΩ**.
-4. Χειριστής: MISSIONS → αποστολή → ρυθμίσεις → **START** (γίνεται πράσινο μόνο αν
-   περνάνε όλοι οι έλεγχοι· αλλιώς γράφει γιατί, π.χ. «GPS», «Battery», «Mode switch»).
+Pilot takeover: move the mode switch off GUIDED (up to middle, STABILIZE). The
+follower stops and the sticks are the pilot's. Throttle at middle once it is
+airborne; throttle down on the ground.
 
-## ΟΙ ΑΠΟΣΤΟΛΕΣ (M1–M7)
+While the drone is armed the Jetson writes a local `control_*.csv`. That file
+stays on the Jetson.
 
-MISSIONS → η αποστολή → **START**. Όλα γίνονται **μέσα στην οθόνη της αποστολής**:
-βήματα, παράμετροι (αποθηκεύονται), έλεγχοι, χάρτης (geofence, διαδρομή, ίχνος,
-μπάρα ύψους), ζωντανή κατάσταση, το κόκκινο **ABORT · RTL** και στο τέλος PASS / FAIL
-με αρχείο CSV. Το ARM γίνεται **μόνο του** (GUIDED μέσω MAVLink).
+## If the link drops
 
-Πιλότος: διακόπτης **ΠΑΝΩ**, γκάζι **ΚΑΤΩ** για το ARM, **ΜΕΣΗ** μόλις σηκωθεί.
-ΠΑΝΩ → ΜΕΣΗ σταματάει την αποστολή αμέσως.
-**ACRO + γκάζι ≥ 70 % + CH8** = πλήρης ACRO ανάληψη.
-**ABORT = πάντα RTL.**
-
-Ευθείες γραμμές: οι ανόδοι και οι γραμμές πετιούνται με εντολές ταχύτητας κατά μήκος
-της γραμμής, και το GPS διορθώνει συνεχώς προς τη γραμμή (αέρας, βαρύ πλάι). Έλεγχος:
-ποτέ πάνω από 3 m εκτός γραμμής. Φρενάρει έγκαιρα με τα όρια επιτάχυνσης του FC
-(`WPNAV_ACCEL` 5 m/s², `WPNAV_ACCEL_Z` 2 m/s²). Καμία παράμετρος του FC δεν αλλάζει
-(εκτός από το προσωρινό `FS_GCS_ENABLE` στο M7).
-
-| | Αποστολή | Τι κάνει |
-| --- | --- | --- |
-| M1 | Start-up & shut-down | Έδαφος: ARM μόνο του, έλικες γυρίζουν X s (κάτω από τα 10 s του `DISARM_DELAY`), disarm. Δείχνει ότι αποτυχημένος έλεγχος μπλοκάρει το ARM |
-| M2 | GCS & link | Έδαφος: τηλεμετρία, εντολές, RC, βίντεο |
-| M3 | Altitude ladder | ARM, 3 s, ευθεία πάνω στο 1ο ύψος, κράτημα, 2ο ύψος, κράτημα, RTL |
-| M4 | Automatic route | Ευθεία πάνω στα X m, μετά ευθεία γραμμή με κλίση προς την κατεύθυνση, μέχρι το slant από το home, RTL |
-| M5 | Abort test | Ευθεία πάνω προς τα 200 m, στα 100 m ABORT μόνο του (BRAKE), 5 s στάση, RTL |
-| M6 | Geofence test | Ευθεία πάνω στα 30 m, ευθεία γραμμή προς τον φράχτη: σταματά πριν, συναγερμός, RTL. **Μόνο αυτό θέλει geofence** |
-| M7 | Link-loss test | Πάνω, γραμμή, κράτημα. **RESTART APP**: η εφαρμογή πέφτει στον αέρα, το FC κάνει **RTL μόνο του** (`FS_GCS_ENABLE`). Σε ~30 s η εφαρμογή ξανανοίγει, επαναφέρει τη ρύθμιση, δείχνει αποτέλεσμα |
-
-Η οθόνη κάθε αποστολής: μία πρόταση για το τι θα κάνει, εικόνα της πτήσης από το
-πλάι (ύψος / απόσταση από το home, το όριο ύψους, το drone ζωντανά), READY ή NOT
-READY με τον λόγο, ρυθμίσεις.
-
-Geofence: το χρησιμοποιεί **μόνο το M6**. Οι M1–M5 και M7 το αγνοούν εντελώς.
-Όριο ύψους (NOTAM, 120 m): πάντα ενεργό· ο έλεγχος μπλοκάρει αποστολή που το ξεπερνά.
-
-## Τι κάνει το FC μόνο του (failsafe)
-
-| Τι | Τι κάνει |
-| --- | --- |
-| Χάθηκε ο πομπός του πιλότου | RTL (`FS_THR_ENABLE` 1) |
-| Χαμηλή μπαταρία (10.5 V) | LAND εκεί που είναι (`BATT_FS_LOW_ACT` 1) |
-| Κόλλησε το Jetson | RTL σε ~2 s (`FS_GCS_ENABLE` 1) |
-
-## Όρια που πρέπει να ξέρεις
-
-- **Άνοδος:** στις αποστολές M3–M7 με εντολές ταχύτητας: όσο το «Climb speed» (προεπιλογή 6 m/s).
-- **Οριζόντια έως 20 m/s** (`WPNAV_SPEED`). Η πραγματική τελική ταχύτητα εξαρτάται
-  από το drone και τον άνεμο.
-
-## Προσομοίωση
-
-Όλα τα παραπάνω τρέχουν σε ArduCopter SITL με τις παραμέτρους του πραγματικού FC
-(`src/tests/sitl_seeker_missions.py`): κάθε αποστολή, ABORT, RC takeover, μπλοκαρισμένο
-ARM. Γρήγορος έλεγχος χωρίς SITL: `src/tests/test_seeker_missions.py`.
+No target updates for 5 s: hover. No updates for 15 s: RTL. Jetson dead: the
+FC's GCS failsafe RTLs (`FS_GCS_ENABLE`). Transmitter off: radio failsafe RTL
+(`FS_THR_ENABLE`).

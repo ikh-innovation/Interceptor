@@ -1,10 +1,9 @@
-"""The Seeker's flight logic on the Jetson: the test missions (seeker_missions.py),
-the geofence and the settings saved on the Jetson.
+"""Flight logic on the Jetson: the WiFi target follower, the geofence and
+the detection settings saved on the Jetson.
 
-The phone's commands arrive through phone_command(); the MAVLink TX thread
-calls Mission.cycle() at the send rate.  The missions fly GUIDED by MAVLink
-commands, so cycle() never returns stick overrides: the pilot's sticks stay
-with the pilot and the FC.
+Commands arrive through command() from the HTTP thread; the MAVLink TX thread
+calls Mission.cycle() at the send rate.  The target follower flies GUIDED, so
+cycle() never returns stick overrides: the pilot's sticks stay with the pilot.
 """
 from __future__ import annotations
 
@@ -14,16 +13,15 @@ import threading
 from time import perf_counter
 
 from geofence import Geofence, parse_points
-from seeker_missions import SeekerMissions
+from wifi_target import WifiTarget
 
 CONF_DIR = os.path.expanduser("~/.config/wasp")
 DETECT_FILE = os.path.join(CONF_DIR, "detection.json")
 FENCE_FILE = os.path.join(CONF_DIR, "geofence.json")
-SEEKER_FILE = os.path.join(CONF_DIR, "seeker_missions.json")
 DETECT_SAVED = {"follow": bool, "cam": int, "sky": bool, "engine": int}
-CAMERA_MOUNT_DEG = 90.0   # the camera is physically fixed at 90 degrees, looking up
+CAMERA_MOUNT_DEG = 90.0
 
-PHASES = ("PILOT", "MISSION")
+PHASES = ("PILOT", "FOLLOWING")
 
 
 def _read_json(path):
@@ -66,14 +64,29 @@ def save_detection_default(key, on, path=DETECT_FILE):
     return "" if _write_json(path, d) else "could not save on the Jetson"
 
 
-def phone_command(m, key, value, now=None):
+def command(m, key, value, now=None):
+    """Dispatch a command from the ground planner."""
     value = str(value)
-    if key == "msn":
-        return m.seeker_command(value)
     if key == "abort":
         return m.request_abort()
     if key == "fence":
         return m.set_fence(value)
+    if key == "target":
+        # target=lat,lon,alt
+        try:
+            parts = value.split(",")
+            lat, lon, alt = float(parts[0]), float(parts[1]), float(parts[2])
+        except (IndexError, ValueError):
+            return "target: lat,lon,alt"
+        m.target.set_target(lat, lon, alt)
+        return ""
+    if key == "go":
+        return m.target.request_go()
+    if key == "clear":
+        m.target.clear_target()
+        if m.target.active:
+            m.target.request_abort()
+        return ""
     raise ValueError("unknown command")
 
 
@@ -81,7 +94,7 @@ class Mission:
     TARGET_FRESH_S = 0.50
 
     def __init__(self, mapper, min_conf=0.20, log=(lambda *_args, **_kwargs: None),
-                 fence_path=None, seeker_path=None):
+                 fence_path=None):
         self.mapper = mapper
         self.min_conf = float(min_conf)
         self.log = log
@@ -93,23 +106,20 @@ class Mission:
             self.fence.load(_read_json(fence_path))
         self._fence_state = (None, None)
         self._position = None
-        # Seeker test missions (seeker_missions.py): scripted GUIDED flights.
-        self.seeker = SeekerMissions(path=seeker_path, log=lambda text: self.log(text), log_dir=getattr(mapper, "log_dir", None)
-                                     or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
+        self.target = WifiTarget(log=log)
         self.phase = "PILOT"
         self.phase_t = 0.0
         self.event = ""
         self.event_t = 0.0
 
-    # ---- requests from the phone (HTTP thread) -------------------------------
+    # ---- commands from the ground planner (HTTP thread) ----------------------
 
     def set_fence(self, value):
         value = str(value).strip()
         with self._lock:
-            if self.seeker.active:
-                return "change the geofence on the ground"
+            if self.target.active:
+                return "change the geofence while not following"
             if value in ("on", "off"):
-                # The phone saves or clears a fence; on / off stay for scripts.
                 if value == "on" and len(self.fence.points) < 3:
                     return "draw the geofence first"
                 self.fence.enabled = value == "on"
@@ -127,16 +137,10 @@ class Mission:
                 return "could not save the geofence on the Jetson"
         return ""
 
-    def seeker_command(self, value):
-        verb = str(value).strip().split(":", 1)[0].lower()
-        if verb == "start" and getattr(self.mapper, "armed", False):
-            return "start a mission on the ground, disarmed"
-        return self.seeker.command(value)
-
     def request_abort(self):
-        if not self.seeker.active:
-            return "no mission is running"
-        self.seeker.request_abort()
+        if not self.target.active:
+            return "not following"
+        self.target.request_abort()
         return ""
 
     # ---- the cycle (MAVLink TX thread) ---------------------------------------
@@ -153,24 +157,25 @@ class Mission:
         self.log(f"[MISSION] {text}")
 
     def cycle(self, now, ctx):
-        """One step of the running mission.  Always {}: no stick overrides."""
+        """One tick from the TX thread."""
         self._position = ctx.get("position")
         self._fence_state = self.fence.check(self._position) if self.fence.points else (None, None)
-        self.seeker.keep_fc(now, self.mapper)
-        self.seeker.cycle(now, self.mapper, self, ctx)
-        run = self.seeker.run
-        self._set_phase("MISSION" if run is not None else "PILOT", now,
-                        f"Seeker {run['id']}" if run is not None else "")
+        self.target.keep_fc(now, self.mapper)
+        self.target.cycle(now, self)
+        active = self.target.active
+        self._set_phase("FOLLOWING" if active else "PILOT", now,
+                        self.target.state if active else "")
         return {}
 
     def snapshot(self, now=None):
         now = perf_counter() if now is None else now
         return dict(
-            phase=self.phase, phase_s=round(now - self.phase_t, 1), event=self.event,
+            phase=self.phase, phase_s=round(now - self.phase_t, 1),
+            event=self.event,
             event_age=round(now - self.event_t, 1) if self.event_t else None,
             min_conf=self.min_conf,
             fence=dict(self.fence.to_json(), armed=self.fence.armed,
                        inside=self._fence_state[0],
                        edge_m=None if self._fence_state[1] is None else round(self._fence_state[1], 1)),
             camera_mount_deg=self.camera_mount_deg,
-            seeker=self.seeker.snapshot(now))
+            target=self.target.snapshot())

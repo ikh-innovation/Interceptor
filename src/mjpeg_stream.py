@@ -10,42 +10,29 @@ from time import perf_counter, sleep
 
 import cv2
 
-_BOUNDARY = "waspframe"
-
-import os
-from pathlib import Path
-
-_UI_FILE = Path(__file__).resolve().parent / "mission_ui.html"
-_FONT_DIR = Path(__file__).resolve().parent / "fonts"
-_FONTS = ("Ubuntu-R.ttf", "Ubuntu-M.ttf", "Ubuntu-B.ttf", "Ubuntu-C.ttf",
-          "UbuntuMono-B.ttf")
-_IMG_DIR = Path(__file__).resolve().parent / "img"
-_IMGS = ("ikd-logo.svg",)
-
-
-def _load_page():
-    try:
-        return _UI_FILE.read_bytes()
-    except OSError as exc:
-        return (f"<h1>SEEKER</h1><p>UI file missing: {_UI_FILE} ({exc})</p>"
-                ).encode("utf-8")
-
+_BOUNDARY = "seekerframe"
 
 
 class MJPEGServer:
+    """Drone-side HTTP API for the laptop ground planner.
 
-    CONTROL_KEYS = ("mode", "sky", "follow", "cam", "engine", "stabilization", "def", "fence", "msn")
+    Endpoints:
+      GET /state          telemetry + mission snapshot as JSON
+      GET /stream         live MJPEG of the detection frame
+      GET /snapshot       single JPEG
+      GET /cmd?key=value  command dispatch (lease-guarded)
+    """
+
+    CONTROL_KEYS = ("mode", "sky", "follow", "cam", "engine", "stabilization",
+                    "def", "fence", "target", "go", "clear")
     ALL_KEYS = CONTROL_KEYS + ("abort",)
     LEASE_S = 2.0
 
     def __init__(self, port: int = 8080, quality: int = 70,
                  fps: float = 15.0, host: str = "0.0.0.0",
-                 state_get=None, command=None, console_get=None,
-                 data_dir=None):
+                 state_get=None, command=None, **_ignored):
         self.state_get = state_get
         self.command = command
-        self.console_get = console_get
-        self.data_dir = data_dir
         self._lease = None
         self._lease_lock = threading.Lock()
         self.port    = int(port)
@@ -76,8 +63,8 @@ class MJPEGServer:
 
             def do_GET(self):
                 path = self.path.split("?", 1)[0]
-                if path in ("/", "/index.html"):
-                    self._send_page()
+                if path in ("/", "/hello"):
+                    self._hello()
                 elif path in ("/stream.mjpg", "/stream", "/video"):
                     self._send_stream()
                 elif path in ("/snapshot.jpg", "/snapshot"):
@@ -86,22 +73,13 @@ class MJPEGServer:
                     self._state()
                 elif path == "/cmd":
                     self._cmd()
-                elif path == "/console":
-                    self._console()
-                elif path.startswith("/font/") and path[6:] in _FONTS:
-                    self._send_font(path[6:])
-                elif path.startswith("/img/") and path[5:] in _IMGS:
-                    self._send_img(path[5:])
-                elif path == "/logs":
-                    self._logs_list()
-                elif path == "/logs/convert":
-                    self._logs_convert()
-                elif path == "/logs/delete":
-                    self._logs_delete()
-                elif path.startswith("/logs/download/"):
-                    self._logs_download(path[len("/logs/download/"):])
                 else:
                     self.send_error(404)
+
+            def _hello(self):
+                self._json(dict(service="seeker-drone", version=1,
+                                endpoints=["/state", "/stream", "/snapshot",
+                                           "/cmd"]))
 
             def _json(self, obj, code=200):
                 body = json.dumps(obj).encode()
@@ -131,144 +109,6 @@ class MJPEGServer:
                                                      renew=True)
                 self._json(st)
 
-            def _console(self):
-                q = parse_qs(urlparse(self.path).query)
-                try:
-                    since = int((q.get("since") or ["0"])[0])
-                except ValueError:
-                    since = 0
-                rows = server.console_get(since) if server.console_get else []
-                self._json([list(r) for r in rows])
-
-            def _logs_list(self):
-                if server.data_dir is None:
-                    self._json(dict(flights=[]))
-                    return
-                try:
-                    from flight_logging import FlightLogs
-                    flights = FlightLogs.list_flights(server.data_dir)
-                except Exception as exc:
-                    self._json(dict(flights=[], error=str(exc)))
-                    return
-                self._json(dict(flights=flights))
-
-            def _logs_convert(self):
-                if server.data_dir is None:
-                    self._json(dict(error="no data dir"), code=503)
-                    return
-                q = parse_qs(urlparse(self.path).query)
-                flight_id = (q.get("id") or [""])[0]
-                if not flight_id:
-                    self._json(dict(error="missing id parameter"), code=400)
-                    return
-                flight_dir = Path(server.data_dir) / "flights" / flight_id
-                if not flight_dir.is_dir():
-                    self._json(dict(error="flight not found"), code=404)
-                    return
-                try:
-                    import sys as _sys
-                    _sys.path.insert(0, str(Path(__file__).resolve().parent / "tests"))
-                    from convert_logs_to_standard import convert_in_place
-                    result = convert_in_place(flight_dir)
-                    if result is None:
-                        self._json(dict(error="missing raw log files"), code=404)
-                        return
-                    fid, paths = result
-                    self._json(dict(flight_id=fid,
-                                    files=[p.name for p in paths]))
-                except Exception as exc:
-                    self._json(dict(error=str(exc)), code=500)
-
-            def _logs_delete(self):
-                if server.data_dir is None:
-                    self._json(dict(error="no data dir"), code=503)
-                    return
-                import shutil
-                q = parse_qs(urlparse(self.path).query)
-                flight_id = (q.get("id") or [""])[0]
-                if not flight_id or "/" in flight_id or flight_id in (".", ".."):
-                    self._json(dict(error="missing or invalid id parameter"),
-                               code=400)
-                    return
-                flight_dir = Path(server.data_dir) / "flights" / flight_id
-                deleted = dict(flight_id=flight_id, local=False,
-                               firestore=False, errors=[])
-                if flight_dir.is_dir():
-                    try:
-                        resolved = flight_dir.resolve()
-                        root     = (Path(server.data_dir) / "flights").resolve()
-                        resolved.relative_to(root)   # traversal guard
-                        shutil.rmtree(resolved)
-                        deleted["local"] = True
-                    except Exception as exc:
-                        deleted["errors"].append(f"local: {exc}")
-                else:
-                    deleted["errors"].append("local: not found")
-                project = os.environ.get("GCP_PROJECT")
-                jetson  = os.environ.get("JETSON_ID")
-                if project and jetson:
-                    try:
-                        from google.cloud import firestore
-                        db = firestore.Client(project=project)
-                        fdoc = (db.collection("flight_logs").document(jetson)
-                                  .collection("flights").document(flight_id))
-                        for sub in ("rows", "events"):
-                            batch = db.batch()
-                            n = 0
-                            for d in fdoc.collection(sub).list_documents():
-                                batch.delete(d)
-                                n += 1
-                                if n % 400 == 0:
-                                    batch.commit()
-                                    batch = db.batch()
-                            if n % 400 != 0:
-                                batch.commit()
-                        fdoc.delete()
-                        deleted["firestore"] = True
-                    except Exception as exc:
-                        deleted["errors"].append(f"firestore: {exc}")
-                else:
-                    deleted["errors"].append(
-                        "firestore: GCP_PROJECT/JETSON_ID not set (skipped)")
-                code = 200 if (deleted["local"] or deleted["firestore"]) else 404
-                self._json(deleted, code=code)
-
-            def _logs_download(self, rest):
-                if server.data_dir is None:
-                    self.send_error(503, "no data dir")
-                    return
-                parts = rest.split("/", 1)
-                if len(parts) < 2 or not parts[1]:
-                    self.send_error(400, "use /logs/download/<flight_id>/<file>")
-                    return
-                flight_id, filename = parts[0], parts[1]
-                flight_dir = Path(server.data_dir) / "flights" / flight_id
-                # Allow files from flight dir or ELKAK subdir
-                fpath = flight_dir / filename
-                if not fpath.exists():
-                    fpath = flight_dir / "ELKAK" / filename
-                if not fpath.exists() or not fpath.is_file():
-                    self.send_error(404, "file not found")
-                    return
-                # Prevent directory traversal
-                try:
-                    fpath.resolve().relative_to(flight_dir.resolve())
-                except ValueError:
-                    self.send_error(403, "forbidden")
-                    return
-                data = fpath.read_bytes()
-                self.send_response(200)
-                ct = "text/csv" if fpath.suffix == ".csv" else (
-                     "application/json" if fpath.suffix in (".json", ".jsonl")
-                     else "application/octet-stream")
-                self.send_header("Content-Type", ct)
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("Content-Disposition",
-                                 f'attachment; filename="{fpath.name}"')
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.end_headers()
-                self.wfile.write(data)
-
             def _cmd(self):
                 if server.command is None:
                     self.send_error(503, "no tracker wired")
@@ -278,7 +118,7 @@ class MJPEGServer:
                 keys = [k for k in server.ALL_KEYS if k in q]
                 if any(k in server.CONTROL_KEYS for k in keys):
                     if not server._take_lease(client):
-                        self._json(dict(error="another phone has control"),
+                        self._json(dict(error="another client has control"),
                                    code=409)
                         return
                 applied, refused = [], ""
@@ -296,34 +136,6 @@ class MJPEGServer:
                 st["control"] = server._lease_status(client, renew=True)
                 self._json(st)
 
-            def _send_page(self):
-                page = _load_page()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(page)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(page)
-
-            def _send_font(self, name):
-                self._send_file(_FONT_DIR / name, "font/ttf", "max-age=31536000, immutable")
-
-            def _send_img(self, name):
-                self._send_file(_IMG_DIR / name, "image/svg+xml", "max-age=3600")
-
-            def _send_file(self, path, ctype, cache):
-                try:
-                    body = path.read_bytes()
-                except OSError:
-                    self.send_error(404)
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", cache)
-                self.end_headers()
-                self.wfile.write(body)
-
             def _send_snapshot(self):
                 server._client_in()
                 try:
@@ -337,6 +149,7 @@ class MJPEGServer:
                 self.send_header("Content-Type", "image/jpeg")
                 self.send_header("Content-Length", str(len(jpeg)))
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(jpeg)
 
@@ -346,6 +159,7 @@ class MJPEGServer:
                 self.send_header("Cache-Control",
                                  "no-store, no-cache, must-revalidate")
                 self.send_header("Pragma", "no-cache")
+                self.send_header("Access-Control-Allow-Origin", "*")
                 self.send_header("Content-Type",
                                  "multipart/x-mixed-replace; boundary="
                                  + _BOUNDARY)
@@ -377,11 +191,6 @@ class MJPEGServer:
         self._encoder = threading.Thread(target=self._encode_loop,
                                          name="mjpeg-encode", daemon=True)
         self._encoder.start()
-
-        for url in self.urls():
-            pass
-
-
         return self
 
     def _take_lease(self, client):
@@ -419,7 +228,6 @@ class MJPEGServer:
             self._httpd.server_close()
             self._httpd = None
 
-
     def publish(self, frame_bgr):
         if not self._running or self._clients == 0 or frame_bgr is None:
             return
@@ -443,14 +251,10 @@ class MJPEGServer:
     def _client_in(self):
         with self._lock:
             self._clients += 1
-            n = self._clients
-
 
     def _client_out(self):
         with self._lock:
             self._clients = max(0, self._clients - 1)
-            n = self._clients
-
 
     def _encode_loop(self):
         params = [int(cv2.IMWRITE_JPEG_QUALITY), self.quality]
@@ -487,7 +291,6 @@ class MJPEGServer:
 
 def local_ips():
     ips = []
-
     try:
         import array
         import fcntl
@@ -536,7 +339,6 @@ if __name__ == "__main__":
     import numpy as np
 
     srv = MJPEGServer(port=8080).start()
-
     try:
         i = 0
         while True:

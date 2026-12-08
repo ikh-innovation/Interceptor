@@ -1,8 +1,8 @@
 # Seeker: move to another Jetson
 
-For the `seeker` branch: Seeker mode only (test missions M1–M7). WASP, ASTERIX,
-the RFD radio and the ground planner are not on this branch. Keep the controller disarmed during installation and bench
-checks.
+For the `seeker` branch: the Jetson flies a Wi-Fi target from the laptop
+ground planner. WASP, ASTERIX, the RFD radio and the phone UI are not on this
+branch. Keep the controller disarmed during installation and bench checks.
 
 ## 1. Clone the complete project
 
@@ -103,8 +103,9 @@ diagnostic run, set `WASP_MODEL` to `best.pt` and `USE_ENGINE=0`.
 | Jetson performance | Choose a supported `nvpmodel` power mode and cooling; run `sudo jetson_clocks` if appropriate for the board |
 
 Calibrate the new FC's sensors, RC channels, motor/frame setup and failsafes using
-its normal setup procedure. Each mission's pre-flight checks (GPS, battery, mode
-switch, link, geofence for M6) are listed on the phone before START. Keep controller-specific tuning out of the shared model files.
+its normal setup procedure. GO refuses to arm without a GPS fix and an EKF
+position; the planner shows the reason. Keep controller-specific tuning out of
+the shared model files.
 
 Stabilization starts OFF. It uses full-frame black padding and fresh existing
 gyro rates when mounting/axes are known; otherwise optical flow. It changes the
@@ -121,7 +122,7 @@ systemctl --user restart wasp-tracker.service
 ```
 
 The geofence is not in git: it stays in `~/.config/wasp/geofence.json` on that
-Jetson. Draw it on the phone for each aircraft.
+Jetson. Draw it in the ground planner for each aircraft.
 
 Everything needed to rebuild the drone is in the repository:
 
@@ -156,19 +157,18 @@ lens, measure the field of view and set `CAM_HFOV_DEG`, `CAM_VFOV_DEG` and the
 
 **App settings:** with identical hardware, copy them before the first start:
 `mkdir -p ~/.config/wasp && cp deploy/wasp-config/detection.json ~/.config/wasp/`.
-Otherwise leave them out and set the values in the UI.
+Otherwise leave them out; the tracker uses its built-in detection defaults.
 
 **GPS with compass:** the drone uses a **CAN (DroneCAN)** GPS + compass module on the FC's CAN
 port (`GPS1_TYPE 9`, `CAN_P1_DRIVER 1`, `CAN_D1_PROTOCOL 1`). A serial module instead: TX to R2,
 RX to T2 (SERIAL2, `GPS1_TYPE 1`), compass SDA / SCL to the FC's I2C. Calibrate the compass in
-Mission Planner, outdoors. The phone's GPS/Compass tile must read YES / YES outdoors.
+Mission Planner, outdoors. The ground planner must show a GPS position before GO.
 
-**After any replacement:** do a props-off bench check, outdoors (missions need a GPS position):
-power up flat, mode switch UP (ALT_HOLD), throttle and arm switch down. Draw a geofence. On the
-phone, MISSIONS → **M2 GCS & link** → START: every line must pass. Then **M1 Start-up &
-shut-down**: the ARM-block self-test refuses ARM, the app arms, spins the motors and disarms;
-the result must read PASS. Start M1 again and move the switch UP → MIDDLE while the motors spin:
-the mission must hand control back to the pilot at once.
+**After any replacement:** do a props-off bench check, outdoors (GO needs a GPS
+position): power up flat, mode switch UP (ALT_HOLD), throttle and arm switch
+down. On the laptop, `python3 src/ground_planner.py` must show **connected**,
+a position and the camera. Do not press GO with the props on. See
+`HOW-TO-FLY-el-seeker.md`.
 
 ## 5. Start manually, then install automatic startup
 
@@ -177,9 +177,10 @@ cd "$PROJECT_ROOT"
 WASP_YOLO_PY="$WASP_PY" src/start-wasp.sh
 ```
 
-Phone on the same network → `http://JETSON_IP:8080/` (`hostname -I` shows the IP).
-Confirm live video and controller status, then stop the manual process before
-installing the service:
+On the laptop, same Wi-Fi, `python3 src/ground_planner.py` and open
+http://127.0.0.1:9002 (`hostname -I` on the Jetson is the drone IP if discovery
+misses it). Confirm the camera and **connected**, then stop the manual process
+before installing the service:
 
 ```bash
 mkdir -p "$HOME/.config/systemd/user/wasp-tracker.service.d" "$HOME/wasp-logs"
@@ -206,22 +207,23 @@ systemctl --user status wasp-tracker.service --no-pager
 The template expects `~/Documents/wasp`; adjust `WorkingDirectory` and `ExecStart`
 if you clone elsewhere. Add the destination's serial/camera/FOV settings to
 `runtime.conf`. Check existing overrides with `systemctl --user cat wasp-tracker`.
-Logs go to `~/wasp-logs/` and `src/data/`. Saved UI defaults live in
-`~/.config/wasp/`: copy that folder separately **only if** those settings match
-the new hardware; otherwise configure defaults in the UI. Local logs, captures,
-credentials, and Python environments are intentionally not committed.
+Logs go to `~/wasp-logs/` and, while the drone is armed, a local
+`control_*.csv` under the tracker's log directory. Saved detection and geofence
+files live in `~/.config/wasp/`. Local logs, captures, credentials, and Python
+environments are intentionally not committed.
 
 ## 6. Verify the transfer
 
 ```bash
 "$WASP_PY" src/tests/test_video_stabilization.py
-"$WASP_PY" src/tests/test_seeker_missions.py
-"$WASP_PY" src/tests/test_flight_logging.py
+"$WASP_PY" src/tests/test_wifi_target.py
 "$WASP_PY" src/tests/test_camera_modes.py
+curl --fail http://127.0.0.1:8080/hello
 curl --fail http://127.0.0.1:8080/state | python3 -m json.tool
 ```
 
-Camera-only diagnostics (stop the service so the diagnostic owns the camera):
+`/hello` answers `{"service":"seeker-drone",...}`. Camera-only diagnostics (stop
+the service so the diagnostic owns the camera):
 
 ```bash
 systemctl --user stop wasp-tracker
@@ -230,23 +232,6 @@ CAM_SENSOR_MODE=3 CAM_WIDTH=1280 CAM_HEIGHT=960 CAM_FPS=30 \
 systemctl --user start wasp-tracker
 ```
 
-Refresh the phone UI after updating. Verify startup after reboot while disarmed.
-
-### Seeker missions in simulation (optional)
-
-`src/tests/sitl_seeker_missions.py` flies the real app's missions against real
-ArduCopter SITL with the FC parameters from `deploy/fc/`: M1–M7, ABORT, pilot
-takeover, blocked ARM, wind and a heavy side. Build SITL once (about 7 minutes on
-the Jetson):
-
-```bash
-git clone --depth 1 --branch Copter-4.6.2 --recurse-submodules --shallow-submodules \
-  https://github.com/ArduPilot/ardupilot.git ~/ardupilot
-cd ~/ardupilot && python3 ./waf configure --board sitl && python3 ./waf copter
-cd "$PROJECT_ROOT/src/tests"
-"$WASP_PY" sitl_seeker_missions.py -k M3 -j 1   # names containing "M3"
-"$WASP_PY" sitl_seeker_missions.py              # every scenario
-```
-
-It looks for `~/ardupilot/build/sitl/bin/arducopter`, or `WASP_SITL_BIN`. It
-skips if neither exists.
+Verify startup after reboot while disarmed. Flying is in
+`HOW-TO-FLY-el-seeker.md`: same Wi-Fi, then `python3 src/ground_planner.py` on
+the laptop.

@@ -7,7 +7,6 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter, sleep
-from flight_logging import BatteryLog, FlightLogs
 
 try:
     from pymavlink import mavutil
@@ -969,7 +968,7 @@ class ArduPilotAcro(FcBackend):
         self.takeover_ch = int(os.environ.get("WASP_TAKEOVER_CH", 8))
         self.TAKEOVER_PWM_LOW = 1200
 
-        # Seeker missions (seeker_missions.py): GUIDED telemetry, every ACK,
+        # WiFi target follower: GUIDED telemetry, every ACK,
         # message counts, and a mute that stops everything the Jetson sends
         # to the FC (the link-loss test).
         self.gcs_muted = False
@@ -2611,9 +2610,6 @@ class AcroCommander:
         self._tx = None
         self._log_fh = None
         self.log_path = None
-        self._flight_logs = None
-        self._battery_log = None
-        self._log_uploader = None
         self.log_context = {}
         self._log_error = None
         self._was_armed_log = False
@@ -2937,7 +2933,7 @@ class AcroCommander:
         import mission as _mission_mod
         self.mission = _mission_mod.Mission(
             self, min_conf=self._mission_cfg["min_conf"], log=lambda m: None,
-            fence_path=_mission_mod.FENCE_FILE, seeker_path=_mission_mod.SEEKER_FILE)
+            fence_path=_mission_mod.FENCE_FILE)
 
     _INVERT = {"roll": "invert_roll", "pitch": "invert_pitch",
                "yaw": "invert_yaw", "throttle": "invert_throttle"}
@@ -3008,7 +3004,7 @@ class AcroCommander:
                    position=b.position() if mav else None,
                    det_t=det_t, det_conf=det_conf)
         self.mission.cycle(now, ctx)
-        # The Seeker missions fly GUIDED by MAVLink commands: no stick overrides.
+        # The WiFi target follower flies GUIDED by MAVLink commands: no stick overrides.
         written = b.release() if self.linked else False
         self._mission_out = {}
         self._steering = False
@@ -3232,23 +3228,9 @@ class AcroCommander:
                      "height_m,climb_mps,vibe_x,vibe_y,vibe_z,clip,"
                      "lat,lon,gps_fix,gps_sats,"
                      "det_age_s,det_conf,bbox_w,bbox_h,cap_age_s")
-            self._flight_logs = FlightLogs(self.log_dir, stamp, cols,
-                                                utc_fn=self._utc,
-                                                uploader=self._log_uploader)
-            cols = self._flight_logs.header
         self._log_fh.write(cols + "\n")
-        try:
-            self._battery_log = BatteryLog(self.log_dir, stamp,
-                                                utc_fn=self._utc)
-        except Exception:
-            self._battery_log = None
 
     def _close_log(self):
-        if self._flight_logs is not None:
-            self._flight_logs.close(perf_counter())
-        if self._battery_log is not None:
-            self._battery_log.close()
-            self._battery_log = None
         if self._log_fh is not None:
             self._log_fh.close()
             self._log_fh = None
@@ -3294,80 +3276,20 @@ class AcroCommander:
                         f",{cmd.get('lean_el_gate', 1.0):.3f}")
             if self.mission_enabled:
                 row += self._mission_csv(now)
-                if self._flight_logs is not None and self.mission is not None:
-                    row = self._flight_logs.record(now, row, self._flight_log_state(now),
-                                                   lambda: self._flight_metadata(now))
             self._log_fh.write(row + "\n")
             self._log_error = None
         except Exception as exc:
             if str(exc) != self._log_error:
                 self._log_error = str(exc)
-        if self._battery_log is not None:
-            b = self.backend
-            if isinstance(b, ArduPilotAcro):
-                tel = b.telemetry(max_age=2.0)
-                self._battery_log.record(now - self._t0, tel.get("battery_v"),
-                                         tel.get("current_a"),
-                                         tel.get("battery_pct"))
         if not armed:
             self._close_log()
-
-    def _flight_log_state(self, now):
-        m = self.mission
-        with self._lock:
-            det_t, confidence = self._det_t, self._det_conf
-            context = dict(self.log_context)
-        fresh = (det_t is not None and 0 <= now-det_t <= m.TARGET_FRESH_S
-                 and confidence is not None and confidence >= m.min_conf)
-        sr = m.seeker.run
-        tel = {}
-        b = self.backend
-        if isinstance(b, ArduPilotAcro):
-            try:
-                tel = b.telemetry(max_age=2.0)
-            except Exception:
-                tel = {}
-        pos = tel.get("position")
-        return dict(t_s=round(now-self._t0, 3), phase=m.phase,
-                    armed=self.armed, linked=self.linked,
-                    seeker_active=sr is not None,
-                    seeker_mission=sr["id"] if sr else "",
-                    seeker_state=sr.get("state", "") if sr else "",
-                    fc_mode=self.mode_name,
-                    gps_lat=None if pos is None else round(pos[0], 7),
-                    gps_lon=None if pos is None else round(pos[1], 7),
-                    rel_alt_m=None if tel.get("rel_alt") is None else round(tel["rel_alt"], 2),
-                    heading_deg=None if tel.get("heading") is None else round(tel["heading"], 1),
-                    ground_speed_mps=None if tel.get("gs") is None else round(tel["gs"], 2),
-                    battery_v=tel.get("battery_v"),
-                    battery_pct=tel.get("battery_pct"),
-                    det_confidence=None if confidence is None else round(confidence, 3),
-                    detection_fresh=int(fresh),
-                    cam_fps=context.get("cam_fps"), processing_fps=context.get("processing_fps"),
-                    mission_event=m.event, mission_event_t=m.event_t,
-                    gate_reason=self._mission_why)
-
-    def _flight_metadata(self, now):
-        with self._lock:
-            runtime = dict(self.log_context)
-        return dict(runtime=runtime, mission=self.mission.snapshot(now),
-                    fc_mode=self.mode_name,
-                    fc_params=dict(getattr(self.backend, "params", {})),
-                    rc_calibration=dict(getattr(self.backend, "rc", {})),
-                    control_law=type(self.law).__name__, send_hz=self.send_hz)
 
     def update_log_context(self, **values):
         with self._lock:
             self.log_context.update(values)
 
-    def set_log_uploader(self, uploader):
-        self._log_uploader = uploader
-
     def logging_state(self):
-        return dict(control_csv=self.log_path, control_error=self._log_error,
-                    flight=None if self._flight_logs is None else self._flight_logs.snapshot(),
-                    battery=None if self._battery_log is None else self._battery_log.snapshot(),
-                    upload=None if self._log_uploader is None else self._log_uploader.snapshot())
+        return dict(control_csv=self.log_path, control_error=self._log_error)
 
     def _utc(self):
         """(iso_string, time_ref): prefer GNSS UTC, fall back to system clock."""
