@@ -31,8 +31,10 @@ EARTH_R = 6_371_000.0
 CLIENT = "planner"
 DRONE_PORT = 8080
 LISTEN_PORT = 9002
-SCAN_TIMEOUT = 0.30
-SCAN_WORKERS = 64
+SCAN_TIMEOUT = 0.60
+SCAN_PRIORITY_TIMEOUT = 1.50
+SCAN_WORKERS = 16
+SCAN_WINDOW = 48
 SEND_PERIOD = 0.20
 STALE_S = 2.0
 
@@ -97,9 +99,9 @@ def _num(value, lo, hi, name):
     try:
         x = float(value)
     except (TypeError, ValueError):
-        raise ValueError(name)
+        raise ValueError("%s must be between %g and %g" % (name, lo, hi))
     if not math.isfinite(x) or not (lo <= x <= hi):
-        raise ValueError(name)
+        raise ValueError("%s must be between %g and %g" % (name, lo, hi))
     return x
 
 
@@ -149,13 +151,13 @@ def parse_ipv4(text):
     text = str(text).strip()
     parts = text.split(".")
     if len(parts) != 4:
-        raise ValueError("ip")
+        raise ValueError("enter an IPv4 address")
     try:
         nums = [int(p) for p in parts]
     except ValueError:
-        raise ValueError("ip")
+        raise ValueError("enter an IPv4 address")
     if any(n < 0 or n > 255 for n in nums) or text == "0.0.0.0":
-        raise ValueError("ip")
+        raise ValueError("enter an IPv4 address")
     return ".".join(str(n) for n in nums)
 
 
@@ -207,6 +209,89 @@ def iface_networks():
     return []
 
 
+def ip_on_nets(ip, nets):
+    """True when `ip` sits on one of the laptop subnets we search."""
+    try:
+        ip_i = struct.unpack("!I", socket.inet_aton(ip))[0]
+    except OSError:
+        return False
+    for local, prefix in nets:
+        try:
+            prefix = int(prefix)
+            local_i = struct.unpack("!I", socket.inet_aton(local))[0]
+        except (OSError, TypeError, ValueError):
+            continue
+        if prefix >= 31:
+            continue
+        if prefix < 24:
+            prefix = 24
+        mask = (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF
+        if (ip_i & mask) == (local_i & mask):
+            return True
+    return False
+
+
+def network_label():
+    """Subnets this laptop will search, one label per network."""
+    labels = []
+    for ip, prefix in iface_networks():
+        prefix = int(prefix)
+        if prefix >= 31:
+            continue
+        if prefix < 24:
+            prefix = 24
+        ip_i = struct.unpack("!I", socket.inet_aton(ip))[0]
+        mask = (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF
+        net = socket.inet_ntoa(struct.pack("!I", ip_i & mask))
+        label = "%s/%d" % (net, prefix)
+        if label not in labels:
+            labels.append(label)
+    return ", ".join(labels)
+
+
+def neigh_states():
+    """IPv4 neighbour state by address. Empty when `ip` cannot be read."""
+    try:
+        import subprocess
+        out = subprocess.check_output(["ip", "-4", "neigh", "show"], text=True, timeout=2)
+    except Exception:
+        return {}
+    states = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].count(".") == 3:
+            states[parts[0]] = parts[-1]
+    return states
+
+
+def scan_targets(hosts, states, priority, cursor, window):
+    """(priority, others, next_cursor).
+
+    A drone we already know is probed on every pass. Hosts the kernel has
+    marked FAILED are retried in a rotating window, so the search does not
+    blast the whole subnet every time and pin those entries forever.
+    """
+    pri, seen = [], set()
+    for ip in priority:
+        if ip and ip not in seen:
+            seen.add(ip)
+            pri.append(ip)
+    fresh, failed = [], []
+    for ip in hosts:
+        if not ip or ip in seen:
+            continue
+        if states.get(ip) == "FAILED":
+            failed.append(ip)
+        else:
+            fresh.append(ip)
+    if not failed:
+        return pri, fresh, cursor
+    n = min(max(1, int(window)), len(failed))
+    start = int(cursor) % len(failed)
+    chunk = [failed[(start + i) % len(failed)] for i in range(n)]
+    return pri, fresh + chunk, start + n
+
+
 def is_drone_hello(body):
     try:
         data = json.loads(body)
@@ -216,13 +301,96 @@ def is_drone_hello(body):
 
 
 def probe_drone(ip, port=DRONE_PORT, timeout=SCAN_TIMEOUT):
+    """{ip, id, name} when `ip` is a seeker drone, else None."""
     url = f"http://{ip}:{int(port)}/hello"
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             body = resp.read(4096)
     except Exception:
         return None
-    return ip if is_drone_hello(body) else None
+    if not is_drone_hello(body):
+        return None
+    try:
+        data = json.loads(body)
+    except (TypeError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    return {"ip": ip, "id": str(data.get("id") or ""), "name": str(data.get("name") or "")}
+
+
+BOOK_PATH = os.path.expanduser("~/.config/wasp-planner/drones.json")
+
+
+class DroneBook:
+    """Drones this laptop has seen. The key is the Jetson id, not the IP."""
+
+    def __init__(self, path=BOOK_PATH):
+        self.path = path
+        self._lock = threading.Lock()
+        self.drones = {}
+        self._load()
+
+    def _load(self):
+        try:
+            with open(self.path) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return
+        rows = data.get("drones") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("id") or not row.get("ip"):
+                continue
+            try:
+                port = int(row.get("port") or DRONE_PORT)
+            except (TypeError, ValueError):
+                port = DRONE_PORT
+            self.drones[str(row["id"])] = {
+                "id": str(row["id"]),
+                "name": str(row.get("name") or row["ip"]),
+                "ip": str(row["ip"]),
+                "port": port,
+                "seen": str(row.get("seen") or ""),
+            }
+
+    def _save(self):
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"drones": list(self.drones.values())}, f, indent=1)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+    def remember(self, ip, port, ident=None):
+        ident = ident or {}
+        did = str(ident.get("id") or "").strip() or ("ip:" + ip)
+        name = str(ident.get("name") or "").strip() or ip
+        with self._lock:
+            if not did.startswith("ip:"):
+                for old in [k for k, row in self.drones.items()
+                            if k.startswith("ip:") and row.get("ip") == ip]:
+                    del self.drones[old]
+            current = self.drones.get(did)
+            if (current and current.get("ip") == ip and current.get("port") == int(port)
+                    and current.get("name") == name):
+                return dict(current)
+            self.drones[did] = {
+                "id": did, "name": name, "ip": ip,
+                "port": int(port), "seen": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            }
+            saved = dict(self.drones[did])
+            self._save()
+        return saved
+
+    def list(self):
+        with self._lock:
+            rows = [dict(row) for row in self.drones.values()]
+        rows.sort(key=lambda row: row.get("seen") or "", reverse=True)
+        return rows
 
 
 def _fetch(url, path, timeout=6.0):
@@ -324,11 +492,18 @@ class Prefetch:
 class Link:
     """One drone.  A background thread polls /state and sends the target."""
 
-    def __init__(self, port=DRONE_PORT):
+    def __init__(self, port=DRONE_PORT, book=None):
         self.port = int(port)
+        self.book = book or DroneBook()
         self.host = None
         self.found = []
+        self.fence_points = None
+        self._fence_dirty = False
         self.scanning = False
+        self._scan_started = 0.0
+        self._scan_cursor = 0
+        self._network = ""
+        self._announced = None
         self.connected = False
         self.state = None
         self.state_t = 0.0
@@ -346,6 +521,9 @@ class Link:
         if self._thread is not None:
             return
         self._stop = False
+        with self._lock:
+            if not self._network:
+                self._network = network_label()
         self._thread = threading.Thread(target=self._loop, name="planner-link", daemon=True)
         self._thread.start()
 
@@ -363,53 +541,83 @@ class Link:
         return ip
 
     def discover(self):
+        """Scan the local network once. Only the Scan button starts this."""
         with self._lock:
             if self.scanning:
                 return False
             self.scanning = True
+            self._scan_started = time.monotonic()
         self._scan_thread = threading.Thread(target=self._scan, name="planner-scan", daemon=True)
         self._scan_thread.start()
         return True
 
     def _scan(self):
-        hosts = []
-        seen = set()
+        own, hosts, seen = set(), [], set()
         for ip, prefix in iface_networks():
+            own.add(ip)
             for host in hosts_on(ip, prefix):
-                if host not in seen:
+                if host not in seen and host not in own:
                     seen.add(host)
                     hosts.append(host)
-        found = []
-        if hosts:
+        label = network_label()
+        with self._lock:
+            self._network = label or self._network
+            last = [hit.get("ip") for hit in self.found]
+            cursor = self._scan_cursor
+        priority = []
+        try:
+            priority.extend(row["ip"] for row in self.book.list())
+        except Exception:
+            pass
+        priority.extend(last)
+        pri, rest, cursor = scan_targets(
+            hosts, neigh_states(), [ip for ip in priority if ip not in own],
+            cursor, SCAN_WINDOW)
+        with self._lock:
+            self._scan_cursor = cursor
+        hits = []
+        hit_lock = threading.Lock()
+        tasks = ([(ip, SCAN_PRIORITY_TIMEOUT) for ip in pri]
+                 + [(ip, SCAN_TIMEOUT) for ip in rest])
+        if tasks:
             q = queue.Queue()
-            for host in hosts:
-                q.put(host)
+            for task in tasks:
+                q.put(task)
 
             def worker():
                 while True:
                     try:
-                        host = q.get_nowait()
+                        host, timeout = q.get_nowait()
                     except queue.Empty:
                         return
-                    if probe_drone(host, self.port):
-                        found.append(host)
+                    hit = probe_drone(host, self.port, timeout=timeout)
+                    if not hit:
+                        continue
+                    with hit_lock:
+                        hits.append(hit)
+                    self.book.remember(hit["ip"], self.port, hit)
 
             threads = [threading.Thread(target=worker, daemon=True)
-                       for _ in range(min(SCAN_WORKERS, len(hosts)))]
+                       for _ in range(min(SCAN_WORKERS, len(tasks)))]
             for t in threads:
                 t.start()
             for t in threads:
                 t.join()
-        found.sort()
+        hits.sort(key=lambda hit: hit["ip"])
+        found = [{"ip": hit["ip"], "port": self.port,
+                  "id": hit.get("id") or "", "name": hit.get("name") or ""}
+                 for hit in hits]
+        announced = tuple(hit["ip"] for hit in found)
         with self._lock:
-            self.found = [{"ip": ip, "port": self.port} for ip in found]
-            if self.host is None and found:
-                self.host = found[0]
+            self.found = found
             self.scanning = False
-        if found:
-            print("[planner] drone at " + ", ".join(found), flush=True)
-        else:
-            print("[planner] no drone answered on port %d" % self.port, flush=True)
+            changed = announced != self._announced
+            self._announced = announced
+        if changed:
+            if announced:
+                print("[planner] drone at " + ", ".join(announced), flush=True)
+            else:
+                print("[planner] no drone answered on port %d" % self.port, flush=True)
 
     def set_geometry(self, raw):
         clean = validate_geometry(raw)
@@ -431,19 +639,73 @@ class Link:
             self.geometry = None
             self.target_now = None
 
+    def online_drones(self, found, host, port, connected):
+        """Drones on this Wi-Fi. A saved address stays visible even if it is quiet."""
+        by_ip = {}
+        for row in self.book.list():
+            by_ip.setdefault(row["ip"], row)
+        rows, seen = [], set()
+        for hit in found:
+            ip = hit.get("ip")
+            if not ip or ip in seen:
+                continue
+            seen.add(ip)
+            saved = dict(by_ip.get(ip) or {})
+            rows.append({
+                "id": hit.get("id") or saved.get("id") or ("ip:" + ip),
+                "name": hit.get("name") or saved.get("name") or ip,
+                "ip": ip,
+                "port": int(hit.get("port") or saved.get("port") or port),
+                "seen": saved.get("seen") or "",
+                "up": True,
+            })
+        if connected and host and host not in seen:
+            saved = by_ip.get(host) or {}
+            seen.add(host)
+            rows.append({
+                "id": saved.get("id") or ("ip:" + host),
+                "name": saved.get("name") or host,
+                "ip": host,
+                "port": int(saved.get("port") or port),
+                "seen": saved.get("seen") or "",
+                "up": True,
+            })
+        nets = iface_networks()
+        for saved in self.book.list():
+            ip = saved.get("ip")
+            if not ip or ip in seen or not ip_on_nets(ip, nets):
+                continue
+            seen.add(ip)
+            rows.append({
+                "id": saved.get("id") or ("ip:" + ip),
+                "name": saved.get("name") or ip,
+                "ip": ip,
+                "port": int(saved.get("port") or port),
+                "seen": saved.get("seen") or "",
+                "up": False,
+            })
+        return rows
+
     def live(self):
         with self._lock:
             age = None if not self.state_t else round(time.monotonic() - self.state_t, 2)
             now = self.target_now
             fresh = self.connected and age is not None and age < STALE_S
-            return dict(
-                host=self.host, port=self.port, connected=bool(fresh), age_s=age,
-                scanning=self.scanning, found=list(self.found),
-                error=self.error or None, refused=self.refused or None,
-                geometry=self.geometry,
-                target_now=(None if now is None else
-                            dict(lat=now[0], lon=now[1], alt=now[2])),
-                drone=self.state)
+            found = list(self.found)
+            host, port = self.host, self.port
+            scanning = self.scanning
+            network = self._network
+            error, refused = self.error, self.refused
+            geometry, state = self.geometry, self.state
+        return dict(
+            host=host, port=port, connected=bool(fresh), age_s=age,
+            scanning=scanning, network=network or None, found=found,
+            drones=self.online_drones(found, host, port, bool(fresh)),
+            error=error or None, refused=refused or None,
+            geometry=geometry,
+            target_now=(None if now is None else
+                        dict(lat=now[0], lon=now[1], alt=now[2])),
+            drone=state)
 
     def send_cmd(self, **params):
         with self._lock:
@@ -490,7 +752,7 @@ class Link:
         if not host:
             return {"ok": False, "error": "no drone"}
         if geom is None:
-            return {"ok": False, "error": "draw a target first"}
+            return {"ok": False, "error": "draw a search area first"}
         lat, lon = position_along(geom, elapsed)
         sent = self.send_cmd(target="%.7f,%.7f,%.1f" % (lat, lon, float(geom["alt"])))
         if not sent.get("ok"):
@@ -498,10 +760,25 @@ class Link:
         return self.send_cmd(go="1")
 
     def abort(self):
+        """Land on the spot."""
         return self.send_cmd(abort="1")
+
+    def rtl(self):
+        """Fly home."""
+        return self.send_cmd(rtl="1")
+
+    def setting(self, cmd, value):
+        allowed = ("sky", "follow", "cam", "stabilization", "engine", "mode", "param")
+        if cmd not in allowed:
+            return {"ok": False, "error": "unknown setting"}
+        return self.send_cmd(**{cmd: str(value)})
 
     def clear(self):
         self.clear_geometry()
+        with self._lock:
+            host = self.host
+        if not host:
+            return {"ok": True}
         return self.send_cmd(clear="1")
 
     def arm_fence(self, points):
@@ -510,11 +787,27 @@ class Link:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         value = "set:" + json.dumps([[p[0], p[1]] for p in clean])
-        return self.send_cmd(fence=value)
+        with self._lock:
+            self.fence_points = [[p[0], p[1]] for p in clean]
+            self._fence_dirty = True
+        sent = self.send_cmd(fence=value)
+        if sent.get("ok"):
+            with self._lock:
+                self._fence_dirty = False
+        return sent
 
     def fence_op(self, op):
         if op not in ("on", "off", "clear"):
             return {"ok": False, "error": "fence: on, off or clear"}
+        with self._lock:
+            host = self.host
+            if op == "clear":
+                self.fence_points = None
+                self._fence_dirty = False
+        if not host:
+            if op == "clear":
+                return {"ok": True}
+            return {"ok": False, "error": "no drone"}
         return self.send_cmd(fence=op)
 
     def _loop(self):
@@ -524,17 +817,20 @@ class Link:
                 host, port = self.host, self.port
                 geom = None if self.geometry is None else dict(self.geometry)
                 elapsed = t0 - self.geom_t0
+            if geom is not None:
+                lat, lon = position_along(geom, elapsed)
+                alt = float(geom["alt"])
+                with self._lock:
+                    self.target_now = (lat, lon, alt)
+            else:
+                lat = lon = alt = None
+                with self._lock:
+                    self.target_now = None
             if host:
                 self._pull(host, port)
+                self._push_fence(host)
                 if geom is not None:
-                    lat, lon = position_along(geom, elapsed)
-                    alt = float(geom["alt"])
-                    with self._lock:
-                        self.target_now = (lat, lon, alt)
                     self.send_cmd(target="%.7f,%.7f,%.1f" % (lat, lon, alt))
-                else:
-                    with self._lock:
-                        self.target_now = None
             time.sleep(max(0.0, SEND_PERIOD - (time.monotonic() - t0)))
 
     def _pull(self, host, port):
@@ -554,6 +850,20 @@ class Link:
             self.state_t = time.monotonic()
             self.connected = True
             self.error = ""
+        self.book.remember(host, port, {
+            "id": data.get("drone_id") or "",
+            "name": data.get("drone_name") or "",
+        })
+
+    def _push_fence(self, host):
+        with self._lock:
+            dirty, points = self._fence_dirty, self.fence_points
+        if not host or not dirty or not points:
+            return
+        sent = self.send_cmd(fence="set:" + json.dumps(points))
+        if sent.get("ok"):
+            with self._lock:
+                self._fence_dirty = False
 
 
 _PREFETCH = Prefetch()
@@ -591,6 +901,14 @@ def _handler(link):
                 if len(parts) == 5 and all(p.isdigit() for p in parts[2:]):
                     data = map_tile(int(parts[2]), int(parts[3]), int(parts[4]))
                 self._bytes(data, "image/jpeg", 86400)
+            elif path == "/logo.svg":
+                try:
+                    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                           "img", "ikd-logo.svg"), "rb") as f:
+                        data = f.read()
+                except OSError:
+                    data = None
+                self._bytes(data, "image/svg+xml", 86400)
             elif path.startswith("/vendor/"):
                 name = path[len("/vendor/"):]
                 kind = "text/css" if name.endswith(".css") else "application/javascript"
@@ -628,6 +946,10 @@ def _handler(link):
                     self._json(link.go())
                 elif path == "/api/abort":
                     self._json(link.abort())
+                elif path == "/api/rtl":
+                    self._json(link.rtl())
+                elif path == "/api/setting":
+                    self._json(link.setting(str(data.get("cmd") or ""), data.get("value", "")))
                 elif path == "/api/clear":
                     self._json(link.clear())
                 elif path == "/api/fence":
@@ -708,52 +1030,165 @@ HTML_PAGE = r"""<!doctype html>
 <title>Ground planner</title>
 <link rel="stylesheet" href="/vendor/leaflet.min.css">
 <script src="/vendor/leaflet.min.js"></script>
+<link rel="icon" href="/logo.svg">
 <style>
-:root { --bg:#0f1419; --panel:#1a212b; --line:#2c3846; --text:#e7eef6; --muted:#93a4b5;
-  --ok:#3dd68c; --warn:#f5c451; --bad:#ff5d5d; --accent:#7eb6ff; }
+:root { --bg:#f3f4f6; --panel:#fff; --line:#e4e7ec; --text:#14161c; --muted:#5e6872;
+  --navy:#070835; --wine:#47012D; --ok:#0d7a45; --warn:#8a6412; --bad:#b42318; }
 * { box-sizing:border-box; }
 html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
   font:14px/1.4 ui-sans-serif, system-ui, sans-serif; }
 body { display:flex; flex-direction:column; }
-header { display:flex; align-items:center; gap:14px; padding:8px 14px;
-  border-bottom:1px solid var(--line); background:var(--panel); }
-header h1 { font-size:15px; margin:0; font-weight:650; letter-spacing:.02em; }
-#status { margin-left:auto; font-weight:650; }
-#status.ok { color:var(--ok); } #status.warn { color:var(--warn); } #status.bad { color:var(--bad); }
+header { display:flex; align-items:center; gap:14px; padding:8px 16px;
+  background:var(--panel); border-bottom:1px solid var(--line); }
+.logo { height:52px; width:auto; display:block; }
+.title h1 { font-size:15px; margin:0; font-weight:650; color:var(--navy); }
+#host { display:block; color:var(--muted); font-size:12px; margin-top:1px; }
+.head-right { margin-left:auto; display:flex; align-items:center; gap:8px; }
+#rescan { border:1px solid var(--line); background:#fff; color:var(--navy); border-radius:999px;
+  padding:6px 12px; font:inherit; font-weight:700; cursor:pointer; }
+#rescan:hover { background:#f2f3f5; }
+#burger { width:40px; height:40px; border:0; background:transparent; padding:8px;
+  display:flex; flex-direction:column; justify-content:center; gap:5px; cursor:pointer; }
+#burger i { display:block; height:2px; border-radius:2px; background:var(--navy); }
+#shade { position:fixed; inset:0; background:#07083555; z-index:2000; display:none; }
+#shade.show { display:block; }
+#drawer { position:fixed; z-index:2010; top:0; left:0; bottom:0; width:min(380px, 100%);
+  background:#fff; border-right:1px solid var(--line); box-shadow:8px 0 32px #0002;
+  display:none; flex-direction:column; }
+#drawer.show { display:flex; }
+.drawer-head { display:flex; align-items:center; gap:8px; padding:14px 16px;
+  border-bottom:1px solid var(--line); }
+.drawer-head b { font-size:15px; color:var(--navy); }
+.drawer-head button { margin-left:auto; border:0; background:transparent; font:inherit;
+  cursor:pointer; color:var(--muted); padding:6px 8px; }
+#drawer-back { margin-left:0; margin-right:auto; color:var(--navy); font-weight:650; }
+.drawer-body { padding:14px 16px; overflow:auto; display:flex; flex-direction:column; gap:10px; }
+#drawer-list[hidden], #drawer-gear[hidden] { display:none !important; }
+#drawer-scan { border:1px solid var(--line); background:#fff; color:var(--navy);
+  border-radius:8px; padding:8px 12px; font:inherit; font-weight:650; cursor:pointer; }
+.drone-row { display:flex; gap:8px; align-items:stretch; }
+.drone-row button.pick { flex:1; text-align:left; border:1px solid var(--line); background:#fff;
+  border-radius:10px; padding:8px 10px; cursor:pointer; font:inherit; }
+.drone-row button.pick.on { border-color:var(--navy); background:#f4f5fb; }
+.drone-row button.pick b { display:block; color:var(--navy); font-weight:650; }
+.drone-row button.pick span { display:block; color:var(--muted); font-size:12px; }
+.drone-row button.gear { width:42px; border:1px solid var(--line); background:#fff; border-radius:10px;
+  cursor:pointer; font-size:18px; color:var(--navy); }
+#drawer-empty { margin:0; color:var(--muted); font-size:13px; }
+.gear-note { margin:0; color:var(--muted); font-size:12px; }
+.gear-block h3 { margin:8px 0 6px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+.gear-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 8px; }
+.gear-row span { color:var(--text); font-size:13px; }
+.seg { display:flex; flex-wrap:wrap; gap:4px; }
+.seg button { border:1px solid var(--line); background:#fff; border-radius:8px; padding:5px 8px;
+  font:inherit; font-size:12px; cursor:pointer; }
+.seg button.on { background:var(--navy); color:#fff; border-color:var(--navy); }
+.gear-row input { width:88px; margin:0; }
+#who { margin:0; color:var(--navy); font-weight:650; }
+#status { font-size:11px; font-weight:700; letter-spacing:.06em;
+  text-transform:uppercase; padding:5px 10px; border-radius:999px; background:#f6f1e2; color:var(--warn); }
+#status.ok { background:#e7f6ee; color:var(--ok); }
+#status.bad { background:#fdecec; color:var(--bad); }
 main { flex:1; display:flex; min-height:0; }
 #mapwrap { flex:1; position:relative; min-width:0; }
-#map { position:absolute; inset:0; background:#101820; }
-.tools { position:absolute; z-index:500; top:10px; left:52px; display:flex; gap:6px; }
-.tools button, .side button, .row button { border:1px solid var(--line); background:#243140;
-  color:var(--text); border-radius:8px; padding:7px 10px; cursor:pointer; font:inherit; }
-.tools button.on { background:var(--accent); color:#071018; border-color:var(--accent); font-weight:700; }
-#hint { position:absolute; z-index:500; left:50%; bottom:14px; transform:translateX(-50%);
-  background:#000c; color:#fff; padding:6px 12px; border-radius:999px; display:none; }
-aside { width:340px; border-left:1px solid var(--line); background:var(--panel);
+#map { position:absolute; inset:0; background:#d5dbe3; }
+.tools { position:absolute; z-index:500; top:12px; left:50%; transform:translateX(-50%);
+  display:flex; flex-wrap:wrap; justify-content:center; gap:4px; max-width:calc(100% - 24px);
+  padding:4px; background:#fff; border:1px solid var(--line); border-radius:12px;
+  box-shadow:0 8px 24px #0002; }
+.tools button, .side button { border:0; background:transparent; color:var(--text);
+  border-radius:8px; padding:7px 10px; cursor:pointer; font:inherit; }
+.tools button.on { background:var(--navy); color:#fff; font-weight:650; }
+.tools button:hover, .quiet button:hover, #connect:hover { background:#f2f3f5; }
+.tools button.on:hover { background:var(--navy); }
+.legend { position:absolute; z-index:500; left:12px; bottom:12px; display:flex; align-items:center;
+  gap:6px; background:#fff; border:1px solid var(--line); border-radius:8px; padding:6px 10px;
+  font-size:12px; color:var(--navy); }
+.legend i { width:10px; height:10px; border-radius:50%; background:#e0a106; display:block; }
+.search-tip { font-weight:650; }
+#hint { position:absolute; z-index:500; left:50%; bottom:16px; transform:translateX(-50%);
+  background:var(--navy); color:#fff; padding:7px 14px; border-radius:999px; display:none;
+  font-size:13px; max-width:90%; text-align:center; }
+#ask { position:absolute; z-index:700; left:50%; bottom:22px; transform:translateX(-50%);
+  width:260px; background:#fff; border:1px solid var(--line); border-radius:14px;
+  box-shadow:0 16px 40px #0003; padding:16px; text-align:center; display:none; }
+#ask.show { display:block; }
+#ask p { margin:0 0 12px; font-weight:700; color:var(--navy); }
+#ask .ask-row { display:flex; gap:8px; }
+#ask button { flex:1; border-radius:8px; padding:8px 10px; font-weight:700; cursor:pointer; font:inherit; }
+#ask-yes { background:var(--navy); color:#fff; }
+#ask-no { background:#f2f3f5; color:var(--text); }
+aside { width:320px; background:var(--panel); border-left:1px solid var(--line);
   display:flex; flex-direction:column; min-height:0; }
-.side { padding:12px; overflow:auto; display:flex; flex-direction:column; gap:10px; }
-label { display:block; color:var(--muted); font-size:12px; margin-bottom:3px; }
-input { width:100%; background:#0f1419; color:var(--text); border:1px solid var(--line);
-  border-radius:8px; padding:7px 8px; font:inherit; }
+.side { padding:16px; overflow:auto; display:flex; flex-direction:column; gap:14px; }
+h2 { margin:0 0 8px; font-size:11px; font-weight:700; letter-spacing:.08em;
+  text-transform:uppercase; color:var(--muted); }
+label { display:block; color:var(--muted); font-size:12px; }
+input { width:100%; margin-top:4px; background:#fff; color:var(--text); border:1px solid var(--line);
+  border-radius:8px; padding:8px 10px; font:inherit; }
+input:focus, select:focus { outline:2px solid #d9d6ea; border-color:var(--navy); }
+select { width:100%; margin-top:4px; background:#fff; color:var(--text);
+  border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
 .row { display:flex; gap:8px; }
-.row > div { flex:1; }
-img.cam { width:100%; height:180px; object-fit:contain; background:#000; border-radius:8px;
-  border:1px solid var(--line); }
+.row > label { flex:1; }
+.inline { display:flex; gap:8px; align-items:flex-end; }
+.inline input { flex:1; }
+#connect { background:var(--navy); color:#fff; border-radius:8px; padding:8px 12px; font-weight:650; }
+#connect:hover { background:#16184a; }
+.camwrap { position:relative; height:168px; border-radius:12px; overflow:hidden;
+  background:#0e1014; border:1px solid var(--line); }
+#cam { width:100%; height:100%; object-fit:contain; background:#000; }
+#cam-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  color:#9aa3ad; font-size:13px; }
+#armed { display:none; text-align:center; font-weight:750; letter-spacing:.08em; color:#fff;
+  background:var(--bad); border-radius:8px; padding:6px; }
+#armed.show { display:block; }
 .actions { display:flex; gap:8px; }
-.actions button { flex:1; font-size:16px; font-weight:750; padding:12px 8px; }
-#go { background:#146c43; border-color:#146c43; }
-#abort { background:#9f1d1d; border-color:#9f1d1d; }
-#go:disabled, #abort:disabled { opacity:.45; cursor:default; }
-.meta { color:var(--muted); font-size:12px; white-space:pre-wrap; }
-.meta b { color:var(--text); font-weight:650; }
-.found button { display:block; width:100%; text-align:left; margin-top:4px; }
-.err { color:var(--bad); min-height:1.2em; }
+.actions button { flex:1; font-size:15px; font-weight:750; padding:12px 8px; border-radius:10px; color:#fff; }
+#go { background:var(--ok); } #rtl { background:var(--navy); } #abort { background:var(--bad); }
+#go:disabled, #rtl:disabled, #abort:disabled { opacity:1; background:#eef0f3; color:#98a2ad; cursor:default; }
+#aim { margin:8px 0 0; color:var(--muted); font-size:12px; }
+.quiet { display:flex; gap:14px; }
+.quiet button { padding:0; color:var(--muted); text-decoration:underline; text-underline-offset:3px; }
+.err { color:var(--bad); min-height:1.2em; margin:0; font-size:13px; }
+.stats { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; margin:0; }
+.stats div { display:flex; flex-direction:column; gap:1px; }
+.stats span { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+.stats b { font-weight:650; }
+@media (max-width: 860px) {
+  main { flex-direction:column; }
+  #mapwrap { min-height:48vh; }
+  aside { width:auto; max-height:52vh; border-left:0; border-top:1px solid var(--line); }
+  .tools { top:8px; padding:2px; gap:2px; }
+  .tools button { padding:6px 8px; font-size:13px; }
+}
 </style>
 </head><body>
+<div id="shade"></div>
+<div id="drawer">
+  <div class="drawer-head">
+    <button type="button" id="drawer-back" hidden>Back</button>
+    <b id="drawer-title">Drones</b>
+    <button type="button" id="drawer-close" aria-label="Close">Close</button>
+  </div>
+  <div class="drawer-body" id="drawer-list">
+    <button type="button" id="drawer-scan">Scan this network</button>
+    <p id="drawer-empty">No drone on this network.</p>
+    <div id="drawer-drones"></div>
+  </div>
+  <div class="drawer-body" id="drawer-gear" hidden></div>
+</div>
 <header>
-  <h1>Ground planner</h1>
-  <span id="host">no drone</span>
-  <span id="status" class="warn">searching</span>
+  <button type="button" id="burger" aria-label="Drones"><i></i><i></i><i></i></button>
+  <img class="logo" src="/logo.svg" alt="IKnowHow Defence">
+  <div class="title">
+    <h1>Ground planner</h1>
+    <span id="host">Port 8080 on this network</span>
+  </div>
+  <div class="head-right">
+    <button type="button" id="rescan">Scan</button>
+    <span id="status" class="warn">no drone</span>
+  </div>
 </header>
 <main>
   <div id="mapwrap">
@@ -763,34 +1198,51 @@ img.cam { width:100%; height:180px; object-fit:contain; background:#000; border-
       <button type="button" data-tool="line">Line</button>
       <button type="button" data-tool="circle">Circle</button>
       <button type="button" data-tool="fence">Fence</button>
-      <button type="button" id="finish">Finish</button>
       <button type="button" id="cache">Cache map</button>
     </div>
+    <div id="ask">
+      <p id="ask-text">Finish this drawing?</p>
+      <div class="ask-row">
+        <button type="button" id="ask-yes">Yes</button>
+        <button type="button" id="ask-no">No</button>
+      </div>
+    </div>
+    <div class="legend"><i></i>Search move</div>
     <div id="hint"></div>
   </div>
   <aside><div class="side">
-    <img class="cam" id="cam" alt="drone camera">
-    <div class="row">
-      <div><label>Drone IP</label><input id="ip" placeholder="192.168.x.x"></div>
-      <div><label>&nbsp;</label><button type="button" id="connect">Connect</button></div>
+    <div class="camwrap">
+      <img id="cam" alt="" hidden>
+      <div id="cam-empty">No camera</div>
     </div>
-    <div id="found" class="found"></div>
-    <div class="row">
-      <div><label>Target altitude m AGL</label><input id="alt" type="number" value="40" min="0" max="500"></div>
-      <div><label>Speed m/s</label><input id="speed" type="number" value="8" min="0.5" max="30" step="0.5"></div>
-    </div>
-    <div class="meta" id="aim">The drone flies 15 m below the target altitude, and never below 8 m.</div>
+    <section>
+      <h2>Drone</h2>
+      <p id="who">Open the menu to choose a drone.</p>
+    </section>
+    <section>
+      <h2>Search area</h2>
+      <div class="row">
+        <label>Altitude m
+          <input id="alt" type="number" value="40" min="0" max="500">
+        </label>
+        <label>Speed m/s
+          <input id="speed" type="number" value="8" min="0.5" max="30" step="0.5">
+        </label>
+      </div>
+      <p id="aim">The drone searches at 40 m.</p>
+    </section>
+    <div id="armed">Armed</div>
     <div class="actions">
       <button type="button" id="go" disabled>GO</button>
+      <button type="button" id="rtl" disabled>RTL</button>
       <button type="button" id="abort" disabled>ABORT</button>
     </div>
-    <div class="row">
-      <button type="button" id="clear">Clear target</button>
+    <div class="quiet">
+      <button type="button" id="clear">Clear search</button>
       <button type="button" id="fence-clear">Clear fence</button>
-      <button type="button" id="rescan">Scan</button>
     </div>
-    <div class="err" id="err"></div>
-    <div class="meta" id="meta">Waiting for the drone.</div>
+    <p class="err" id="err"></p>
+    <div class="stats" id="meta"></div>
   </div></aside>
 </main>
 <script>
@@ -798,10 +1250,13 @@ var map = L.map("map", {zoomControl:true}).setView([37.90, 23.70], 15);
 L.tileLayer("/tiles/{z}/{y}/{x}", {maxZoom:19, maxNativeZoom:18, attribution:"Esri"}).addTo(map);
 var drone = L.circleMarker([37.90, 23.70], {radius:7, color:"#7eb6ff", weight:2, fillColor:"#7eb6ff", fillOpacity:0.9});
 var home = L.circleMarker([37.90, 23.70], {radius:5, color:"#3dd68c", weight:2, fillOpacity:0.3});
-var target = L.circleMarker([37.90, 23.70], {radius:8, color:"#f5c451", weight:2, fillColor:"#f5c451", fillOpacity:0.85});
-var drawn = L.layerGroup().addTo(map);
+var searchMove = L.circleMarker([37.90, 23.70], {radius:8, color:"#e0a106", weight:2, fillColor:"#e0a106", fillOpacity:0.95});
+searchMove.bindTooltip("Search move", {permanent:true, direction:"right", offset:[8, 0], className:"search-tip"});
+var pathLayer = L.layerGroup().addTo(map);
+var fenceGroup = L.layerGroup().addTo(map);
 var draftLayer = L.layerGroup().addTo(map);
-var tool = null, draft = [], circleAt = null, localFence = null, centered = false, camOn = false;
+var tool = null, draft = [], circleAt = null, circleR = null, localFence = null, centered = false, camOn = false;
+var geom = null, listKey = "", gearId = "", gearIp = "";
 
 function alt() { return Number(document.getElementById("alt").value || 40); }
 function speed() { return Number(document.getElementById("speed").value || 8); }
@@ -823,132 +1278,368 @@ function post(url, body) {
 function showErr(j) {
   document.getElementById("err").textContent = (j && (j.error || j.refused)) || "";
 }
+function sayAim() {
+  var n = Number(document.getElementById("alt").value);
+  document.getElementById("aim").textContent = isFinite(n)
+    ? ("The drone searches at " + n.toFixed(0) + " m.")
+    : "Enter an altitude in metres.";
+}
+function pushNumbers() {
+  sayAim();
+  if (!geom || !isFinite(alt()) || !isFinite(speed())) return;
+  var body = JSON.parse(JSON.stringify(geom));
+  body.alt = alt();
+  body.speed = speed();
+  post("/api/geometry", body).then(showErr);
+}
+function hideAsk() { document.getElementById("ask").classList.remove("show"); }
+function showAsk(text) {
+  document.getElementById("ask-text").textContent = text;
+  document.getElementById("ask").classList.add("show");
+}
+function dropDraft() {
+  draft = []; circleAt = null; circleR = null;
+  paintDraft(); hideAsk(); hint("");
+}
+function maybeAsk() {
+  if (tool === "point" && draft.length === 1) showAsk("Search this point?");
+  else if (tool === "line" && draft.length >= 2) showAsk("Use this search path?");
+  else if (tool === "circle" && circleAt && circleR) showAsk("Use this search area?");
+  else if (tool === "fence" && draft.length >= 3) showAsk("Close this fence?");
+  else hideAsk();
+}
 function paintDraft() {
   draftLayer.clearLayers();
-  if (draft.length) {
-    draftLayer.addLayer(L.polyline(draft, {color: tool === "fence" ? "#ff5d5d" : "#f5c451", dashArray:"6 6"}));
-    draft.forEach(function(p){ draftLayer.addLayer(L.circleMarker(p, {radius:4, color:"#fff"})); });
+  if (tool === "fence" && draft.length >= 3) {
+    draftLayer.addLayer(L.polygon(draft, {color:"#47012D", weight:2, fillColor:"#47012D", fillOpacity:0.12}));
+  } else if (draft.length) {
+    draftLayer.addLayer(L.polyline(draft, {color: tool === "fence" ? "#47012D" : "#e0a106", weight:3, dashArray:"6 6"}));
   }
-  if (circleAt) draftLayer.addLayer(L.circleMarker(circleAt, {radius:5, color:"#f5c451"}));
+  draft.forEach(function(p){ draftLayer.addLayer(L.circleMarker(p, {radius:4, color:"#fff", fillColor:"#fff", fillOpacity:1})); });
+  if (circleAt) draftLayer.addLayer(L.circleMarker(circleAt, {radius:5, color:"#e0a106", fillColor:"#e0a106", fillOpacity:0.9}));
+  if (circleAt && circleR) {
+    draftLayer.addLayer(L.circle(circleAt, {radius:circleR, color:"#e0a106", weight:2, fillOpacity:0.06}));
+  }
+}
+function toolHint() {
+  hint(tool === "point" ? "Click a point in the search area" :
+       tool === "line" ? "Click the search path" :
+       tool === "circle" ? "Click the centre of the search area, then the edge" :
+       tool === "fence" ? "Click the fence corners" : "");
 }
 document.querySelectorAll(".tools button[data-tool]").forEach(function(b){
   b.addEventListener("click", function(){
     tool = b.getAttribute("data-tool");
-    draft = []; circleAt = null; paintDraft();
+    dropDraft();
     document.querySelectorAll(".tools button[data-tool]").forEach(function(x){ x.classList.toggle("on", x === b); });
-    hint(tool === "point" ? "Click the target point" :
-         tool === "line" ? "Click the line, then Finish" :
-         tool === "circle" ? "Click the centre, then a point on the edge" :
-         "Click the fence corners, then Finish");
+    toolHint();
   });
 });
-document.getElementById("finish").addEventListener("click", function(){
-  var pts = draft.map(function(p){ return [p.lat, p.lng]; });
-  function accept(j) {
-    showErr(j);
-    if (j && j.ok) { draft = []; circleAt = null; paintDraft(); hint(""); }
+function acceptShape(j) {
+  showErr(j);
+  if (j && j.ok) {
+    if (j.geometry) geom = j.geometry;
+    dropDraft();
   }
-  if (tool === "line" && draft.length >= 2) {
-    post("/api/geometry", {kind:"line", points:pts, alt:alt(), speed:speed()}).then(accept);
+}
+document.getElementById("ask-yes").addEventListener("click", function(){
+  var pts = draft.map(function(p){ return [p.lat, p.lng]; });
+  if (tool === "point" && draft.length === 1) {
+    post("/api/geometry", {kind:"point", lat:pts[0][0], lon:pts[0][1], alt:alt(), speed:speed()}).then(acceptShape);
+  } else if (tool === "line" && draft.length >= 2) {
+    post("/api/geometry", {kind:"line", points:pts, alt:alt(), speed:speed()}).then(acceptShape);
+  } else if (tool === "circle" && circleAt && circleR) {
+    post("/api/geometry", {kind:"circle", lat:circleAt.lat, lon:circleAt.lng, radius:circleR, alt:alt(), speed:speed()}).then(acceptShape);
   } else if (tool === "fence" && draft.length >= 3) {
     post("/api/fence", {points:pts}).then(function(j){
-      if (j && j.ok) localFence = pts;
-      accept(j);
+      if (j && (j.ok || j.error === "no drone")) {
+        localFence = pts;
+        dropDraft();
+        fenceLayer([]);
+        showErr({});
+        if (!j.ok) hint("Fence is drawn here. It is sent when the drone is connected.");
+      } else showErr(j);
     });
   }
 });
+document.getElementById("ask-no").addEventListener("click", function(){
+  dropDraft();
+  toolHint();
+});
+function cacheHint(s) {
+  if (!s || !s.total) { hint("Caching the map around the screen"); return; }
+  hint(s.running ? ("Caching map " + s.done + " / " + s.total) : "Map cache is ready");
+}
 document.getElementById("cache").addEventListener("click", function(){
   var c = map.getCenter();
-  fetch("/api/prefetch?lat=" + c.lat + "&lon=" + c.lng);
-  hint("Caching the map around the screen");
+  fetch("/api/prefetch?lat=" + c.lat + "&lon=" + c.lng).then(function(r){ return r.json(); }).then(cacheHint);
+  if (window._cacheTimer) clearInterval(window._cacheTimer);
+  window._cacheTimer = setInterval(function(){
+    fetch("/api/prefetch").then(function(r){ return r.json(); }).then(function(s){
+      cacheHint(s);
+      if (s && !s.running) clearInterval(window._cacheTimer);
+    });
+  }, 1000);
 });
 map.on("click", function(e){
   if (!tool) return;
   if (tool === "point") {
-    post("/api/geometry", {kind:"point", lat:e.latlng.lat, lon:e.latlng.lng, alt:alt(), speed:speed()}).then(showErr);
+    draft = [e.latlng];
+    paintDraft(); maybeAsk();
     return;
   }
   if (tool === "circle") {
-    if (!circleAt) { circleAt = e.latlng; paintDraft(); hint("Click the edge of the circle"); return; }
-    var r = Math.max(5, dist(circleAt, e.latlng));
-    post("/api/geometry", {kind:"circle", lat:circleAt.lat, lon:circleAt.lng, radius:r, alt:alt(), speed:speed()}).then(showErr);
-    circleAt = null; paintDraft(); hint("");
+    if (!circleAt || circleR) {
+      circleAt = e.latlng; circleR = null; paintDraft(); hideAsk();
+      hint("Click the edge of the search area");
+      return;
+    }
+    circleR = Math.max(5, dist(circleAt, e.latlng));
+    paintDraft(); maybeAsk();
     return;
   }
-  draft.push(e.latlng); paintDraft();
+  draft.push(e.latlng); paintDraft(); maybeAsk();
 });
-["alt","speed"].forEach(function(id){
-  document.getElementById(id).addEventListener("change", function(){
-    var aim = Math.max(8, Math.min(alt() - 15, 118));
-    document.getElementById("aim").textContent = "The drone aims for about " + aim.toFixed(0) + " m AGL (15 m below the target, between 8 and 118).";
+["alt", "speed"].forEach(function(id){
+  document.getElementById(id).addEventListener("change", pushNumbers);
+});
+function openDrawer() {
+  document.getElementById("shade").classList.add("show");
+  document.getElementById("drawer").classList.add("show");
+}
+function closeDrawer() {
+  document.getElementById("shade").classList.remove("show");
+  document.getElementById("drawer").classList.remove("show");
+}
+document.getElementById("burger").addEventListener("click", openDrawer);
+document.getElementById("shade").addEventListener("click", closeDrawer);
+document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+document.getElementById("drawer-back").addEventListener("click", function(){
+  gearId = ""; gearIp = "";
+  document.getElementById("drawer-gear").hidden = true;
+  document.getElementById("drawer-list").hidden = false;
+  document.getElementById("drawer-back").hidden = true;
+  document.getElementById("drawer-title").textContent = "Drones";
+});
+document.getElementById("drawer-scan").addEventListener("click", function(){ fetch("/api/discover"); });
+function connectDrone(row) {
+  post("/api/drone", {ip: row.ip, port: row.port}).then(showErr);
+}
+function shortId(id) {
+  id = String(id || "");
+  if (id.indexOf("ip:") === 0) return "address " + id.slice(3);
+  return id.length > 10 ? id.slice(-10) : id;
+}
+function paintDroneList(j) {
+  var rows = j.drones || [];
+  var key = rows.map(function(d){ return d.id + "@" + d.ip + (d.up === false ? "!" : ""); }).join("|");
+  var box = document.getElementById("drawer-drones");
+  var empty = document.getElementById("drawer-empty");
+  empty.hidden = rows.length > 0;
+  var net = j.network || "this network";
+  empty.textContent = (j.scanning && !rows.length) ? ("Searching " + net + "…") : ("No drone on " + net + ".");
+  if (key !== listKey) {
+    listKey = key;
+    box.innerHTML = "";
+    rows.forEach(function(row){
+      var line = document.createElement("div");
+      line.className = "drone-row";
+      line.setAttribute("data-id", row.id);
+      line.setAttribute("data-ip", row.ip);
+      var pick = document.createElement("button");
+      pick.type = "button"; pick.className = "pick";
+      var name = document.createElement("b");
+      var real = row.id && row.id.indexOf("ip:") !== 0;
+      name.textContent = (row.name && row.name !== row.ip) ? row.name : row.ip;
+      var meta = document.createElement("span");
+      meta.textContent = (row.up === false) ? "not answering" : (real ? (shortId(row.id) + " · " + row.ip) : ("port " + (row.port || 8080)));
+      pick.appendChild(name); pick.appendChild(meta);
+      pick.addEventListener("click", function(){ connectDrone(row); });
+      var gear = document.createElement("button");
+      gear.type = "button"; gear.className = "gear"; gear.textContent = "\u2699";
+      gear.setAttribute("aria-label", "Settings for " + (row.name || row.ip));
+      gear.addEventListener("click", function(){ openGear(row); });
+      line.appendChild(pick); line.appendChild(gear);
+      box.appendChild(line);
+    });
+  }
+  Array.prototype.forEach.call(box.children, function(line){
+    line.querySelector(".pick").classList.toggle("on", !!(j.connected && line.getAttribute("data-ip") === j.host));
   });
-});
-document.getElementById("connect").addEventListener("click", function(){
-  post("/api/drone", {ip:document.getElementById("ip").value}).then(showErr);
-});
+}
+var DET = [
+  {label:"Sky gate", cmd:"sky", options:[["on","ON"],["off","OFF"]], read:function(d){ return d.sky_gate ? "on" : "off"; }},
+  {label:"Follower", cmd:"follow", options:[["on","ON"],["off","OFF"]], read:function(d){ return d.follower ? "on" : "off"; }},
+  {label:"Camera", cmd:"cam", options:[["21","8 MP"],["30","30 FPS"],["60","60 FPS"]], read:function(d){ return String(d.cam_fps || ""); }},
+  {label:"Stabilization", cmd:"stabilization", options:[["on","ON"],["off","OFF"]], read:function(d){ return d.video_stabilization ? "on" : "off"; }},
+  {label:"Engine", cmd:"engine", options:[["640","640"],["960","960"]], read:function(d){ return d.engine == null ? "" : String(d.engine); }},
+  {label:"AI speed", cmd:"mode", options:[["SLOW","SLOW"],["MEDIUM","MEDIUM"],["FAST","FAST"],["MAX","MAX"]], read:function(d){ return d.mode || ""; }}
+];
+var FLT = [
+  {label:"Return altitude", name:"RTL_ALT", unit:"m", scale:100, min:0, max:120, step:1},
+  {label:"Return speed", name:"RTL_SPEED", unit:"m/s", scale:100, min:0, max:20, step:0.5},
+  {label:"Landing speed", name:"LAND_SPEED", unit:"m/s", scale:100, min:0.3, max:2, step:0.1}
+];
+function sendSetting(cmd, value) {
+  post("/api/setting", {cmd:cmd, value:value}).then(function(j){
+    var note = document.getElementById("gear-note");
+    if (!note) return;
+    note.textContent = (j && j.ok) ? "Sent to the Jetson." : ((j && j.error) || "Not sent.");
+  });
+}
+function openGear(row) {
+  gearId = row.id;
+  gearIp = row.ip;
+  if (!row.ip) return;
+  connectDrone(row);
+  document.getElementById("drawer-list").hidden = true;
+  document.getElementById("drawer-back").hidden = false;
+  document.getElementById("drawer-title").textContent = row.name || row.ip;
+  var gear = document.getElementById("drawer-gear");
+  gear.hidden = false;
+  gear.innerHTML = "";
+  var note = document.createElement("p");
+  note.id = "gear-note"; note.className = "gear-note";
+  note.textContent = "Detection stays on the Jetson. Flight numbers are written on the controller.";
+  gear.appendChild(note);
+  function block(title) {
+    var sec = document.createElement("div");
+    sec.className = "gear-block";
+    var h = document.createElement("h3");
+    h.textContent = title;
+    sec.appendChild(h);
+    gear.appendChild(sec);
+    return sec;
+  }
+  var det = block("Detection");
+  DET.forEach(function(spec){
+    var line = document.createElement("div");
+    line.className = "gear-row";
+    var lab = document.createElement("span");
+    lab.textContent = spec.label;
+    var seg = document.createElement("div");
+    seg.className = "seg";
+    seg.setAttribute("data-cmd", spec.cmd);
+    spec.options.forEach(function(opt){
+      var b = document.createElement("button");
+      b.type = "button"; b.textContent = opt[1]; b.setAttribute("data-value", opt[0]);
+      b.addEventListener("click", function(){ sendSetting(spec.cmd, opt[0]); });
+      seg.appendChild(b);
+    });
+    line.appendChild(lab); line.appendChild(seg); det.appendChild(line);
+  });
+  var flt = block("Flight");
+  FLT.forEach(function(spec){
+    var line = document.createElement("div");
+    line.className = "gear-row";
+    var lab = document.createElement("span");
+    lab.textContent = spec.label + " (" + spec.unit + ")";
+    var input = document.createElement("input");
+    input.type = "number"; input.min = spec.min; input.max = spec.max; input.step = spec.step;
+    input.setAttribute("data-param", spec.name);
+    input.addEventListener("change", function(){
+      var shown = Number(input.value);
+      if (!isFinite(shown)) return;
+      sendSetting("param", spec.name + "=" + (shown * spec.scale));
+    });
+    line.appendChild(lab); line.appendChild(input); flt.appendChild(line);
+  });
+}
+function paintGear(j) {
+  if (!gearId) return;
+  var d = j.drone || {};
+  var mine = j.connected && j.host === gearIp;
+  DET.forEach(function(spec){
+    var seg = document.querySelector('#drawer-gear .seg[data-cmd="' + spec.cmd + '"]');
+    if (!seg) return;
+    var cur = mine ? spec.read(d) : "";
+    Array.prototype.forEach.call(seg.children, function(b){
+      b.classList.toggle("on", b.getAttribute("data-value") === cur);
+    });
+  });
+  var params = (d.mission && d.mission.fc_params) || {};
+  FLT.forEach(function(spec){
+    var input = document.querySelector('#drawer-gear input[data-param="' + spec.name + '"]');
+    if (!input || document.activeElement === input || !mine || params[spec.name] == null) return;
+    input.value = String(Math.round((params[spec.name] / spec.scale) * 10) / 10);
+  });
+}
 document.getElementById("go").addEventListener("click", function(){ post("/api/go").then(showErr); });
+document.getElementById("rtl").addEventListener("click", function(){ post("/api/rtl").then(showErr); });
 document.getElementById("abort").addEventListener("click", function(){ post("/api/abort").then(showErr); });
-document.getElementById("clear").addEventListener("click", function(){ post("/api/clear").then(showErr); drawn.clearLayers(); });
+document.getElementById("clear").addEventListener("click", function(){
+  geom = null;
+  pathLayer.clearLayers();
+  if (map.hasLayer(searchMove)) map.removeLayer(searchMove);
+  post("/api/clear").then(showErr);
+});
 document.getElementById("fence-clear").addEventListener("click", function(){
   localFence = null;
+  fenceGroup.clearLayers();
+  if (tool === "fence") dropDraft();
   post("/api/fence", {op:"clear"}).then(showErr);
 });
 document.getElementById("rescan").addEventListener("click", function(){ fetch("/api/discover"); });
 
 function drawGeometry(g) {
-  drawn.clearLayers();
+  pathLayer.clearLayers();
   if (!g) return;
   if (g.kind === "point") {
-    drawn.addLayer(L.circleMarker([g.lat, g.lon], {radius:4, color:"#f5c451"}));
+    pathLayer.addLayer(L.circleMarker([g.lat, g.lon], {radius:5, color:"#e0a106", fillColor:"#e0a106", fillOpacity:0.9}));
   } else if (g.kind === "line") {
-    drawn.addLayer(L.polyline(g.points, {color:"#f5c451", weight:3}));
+    pathLayer.addLayer(L.polyline(g.points, {color:"#e0a106", weight:3}));
   } else if (g.kind === "circle") {
-    drawn.addLayer(L.circle([g.lat, g.lon], {radius:g.radius, color:"#f5c451", weight:2, fillOpacity:0.05}));
+    pathLayer.addLayer(L.circle([g.lat, g.lon], {radius:g.radius, color:"#e0a106", weight:2, fillOpacity:0.06}));
   }
 }
 function fenceLayer(points) {
+  fenceGroup.clearLayers();
   var use = (points && points.length >= 3) ? points : localFence;
   if (!use || use.length < 3) return;
-  drawn.addLayer(L.polygon(use, {color:"#ff5d5d", weight:2, fillOpacity:0.06}));
+  fenceGroup.addLayer(L.polygon(use, {color:"#47012D", weight:2, fillColor:"#47012D", fillOpacity:0.08}));
 }
 function tick() {
   fetch("/api/live").then(function(r){ return r.json(); }).then(function(j){
+    geom = j.geometry || null;
     var st = document.getElementById("status");
-    var host = j.host ? (j.host + ":" + j.port) : "no drone";
-    document.getElementById("host").textContent = host;
+    document.getElementById("host").textContent = j.host ? (j.host + ":" + j.port) : "Port 8080 on this network";
     if (j.connected) { st.textContent = "connected"; st.className = "ok"; }
     else if (j.scanning) { st.textContent = "searching"; st.className = "warn"; }
     else if (j.host) { st.textContent = "lost"; st.className = "bad"; }
     else { st.textContent = "no drone"; st.className = "warn"; }
-    var box = document.getElementById("found");
-    box.innerHTML = "";
-    (j.found || []).forEach(function(f){
-      var b = document.createElement("button");
-      b.type = "button"; b.textContent = f.ip;
-      b.addEventListener("click", function(){ post("/api/drone", {ip:f.ip, port:f.port}); });
-      box.appendChild(b);
-    });
+    paintDroneList(j);
+    paintGear(j);
     var d = j.drone || {}, m = d.mission || {}, tgt = (m.target || {});
+    var who = document.getElementById("who");
+    var net = j.network || "this network";
+    if (j.connected) who.textContent = (d.drone_name || j.host) + (d.drone_id ? " · " + shortId(d.drone_id) : "");
+    else if (j.scanning && !(j.drones || []).length) who.textContent = "Searching " + net + "…";
+    else if ((j.drones || []).length === 1 && j.drones[0].up === false) who.textContent = j.drones[0].ip + " · not answering";
+    else if ((j.drones || []).length) who.textContent = "Open the menu to choose a drone.";
+    else who.textContent = "No drone on " + net + ".";
     var gps = m.gps || {}, bat = m.battery || {};
     document.getElementById("go").disabled = !(j.connected && j.geometry);
+    document.getElementById("rtl").disabled = !j.connected;
     document.getElementById("abort").disabled = !j.connected;
-    var lines = [];
-    lines.push("phase " + (m.phase || "—") + "   follow " + (tgt.state || "—"));
-    lines.push("FC " + (d.fc_mode || "—") + (d.armed ? "  ARMED" : "  disarmed") + (d.linked ? "" : "  (no FC)"));
-    lines.push("GPS " + (gps.sats != null ? gps.sats + " sats" : "—") + (gps.ok ? "  ok" : ""));
-    lines.push("battery " + (bat.v != null ? bat.v + " V" : "—") + (bat.pct != null ? "  " + bat.pct + "%" : ""));
-    lines.push("height " + (m.height_m != null ? m.height_m + " m" : "—"));
-    if (tgt.error) lines.push(tgt.error);
-    if (j.refused) lines.push(j.refused);
-    if (j.error && !j.connected) lines.push(j.error);
-    document.getElementById("meta").textContent = lines.join("\n");
+    document.getElementById("armed").className = d.armed ? "show" : "";
+    function cell(k, v) { return "<div><span>" + k + "</span><b>" + v + "</b></div>"; }
+    function esc(s) { return String(s).replace(/[&<>]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c]; }); }
+    var note = tgt.error || j.refused || ((!j.connected && j.error) || "");
+    var meta = document.getElementById("meta");
+    meta.innerHTML = (!j.drone && !j.connected) ? "" : (
+      cell("Follow", esc(tgt.state || "—")) +
+      cell("Mode", esc((d.fc_mode || "—") + (d.linked === false ? " · no FC" : ""))) +
+      cell("GPS", esc(gps.sats != null ? (gps.sats + " sats" + (gps.ok ? " · ok" : "")) : "—")) +
+      cell("Battery", esc(bat.v != null ? (bat.v + " V" + (bat.pct != null ? " · " + bat.pct + "%" : "")) : "—")) +
+      cell("Height", esc(m.height_m != null ? (m.height_m + " m") : "—")) +
+      (note ? cell("Note", esc(note)) : ""));
     drawGeometry(j.geometry);
     var fence = (m.fence && m.fence.points) || [];
     fenceLayer(fence);
     if (j.target_now) {
-      target.setLatLng([j.target_now.lat, j.target_now.lon]).addTo(map);
-    } else if (map.hasLayer(target)) {
-      map.removeLayer(target);
+      searchMove.setLatLng([j.target_now.lat, j.target_now.lon]).addTo(map);
+    } else if (map.hasLayer(searchMove)) {
+      map.removeLayer(searchMove);
     }
     var pos = m.position, hm = m.home;
     if (pos) {
@@ -956,17 +1647,30 @@ function tick() {
       if (!centered) { map.setView(pos, Math.max(map.getZoom(), 16)); centered = true; }
     }
     if (hm) home.setLatLng(hm).addTo(map);
-    if (j.connected && !camOn) { document.getElementById("cam").src = "/camera?t=" + Date.now(); camOn = true; }
-    if (!j.connected) camOn = false;
+    var img = document.getElementById("cam");
+    var empty = document.getElementById("cam-empty");
+    if (j.connected && !camOn) {
+      img.hidden = false; empty.hidden = true;
+      img.src = "/camera?t=" + Date.now(); camOn = true;
+    }
+    if (!j.connected && camOn) {
+      camOn = false; img.removeAttribute("src"); img.hidden = true; empty.hidden = false;
+    }
   }).catch(function(){});
 }
 document.getElementById("cam").addEventListener("error", function(){
+  if (!camOn) return;
   camOn = false;
-  setTimeout(function(){ if (!camOn) { document.getElementById("cam").src = "/camera?t=" + Date.now(); camOn = true; } }, 1000);
+  setTimeout(function(){
+    if (document.getElementById("status").className !== "ok") return;
+    document.getElementById("cam").src = "/camera?t=" + Date.now();
+    camOn = true;
+  }, 1000);
 });
 setInterval(tick, 250);
 tick();
 setTimeout(function(){ map.invalidateSize(); }, 200);
+window.addEventListener("resize", function(){ map.invalidateSize(); });
 </script>
 </body></html>
 """
@@ -986,8 +1690,7 @@ def main(argv=None):
         link.select(args.drone, args.drone_port)
         print("[planner] using drone %s:%d" % (link.host, link.port), flush=True)
     else:
-        print("[planner] scanning the local /24 for port %d" % link.port, flush=True)
-        link.discover()
+        print("[planner] press Scan to look for a drone on port %d" % link.port, flush=True)
     link.start()
     httpd = make_server(link, args.host, args.port)
     print("[planner] open http://%s:%d/" % (args.host, httpd.server_address[1]), flush=True)

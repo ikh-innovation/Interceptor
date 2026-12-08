@@ -80,8 +80,8 @@ Logs: `~/wasp-logs/wasp-tracker.log` (console) and, while armed, a local
 ## 4. Flight
 
 The laptop sends `target=lat,lon,alt` at about 5 Hz. GO arms in GUIDED (GPS
-fix and EKF position required), climbs to 10 m, and flies 15 m below the
-target altitude, clamped to 8–118 m. A point holds. A line ping-pongs. A
+fix and EKF position required), climbs to 10 m, and flies at the target
+altitude. A point holds. A line ping-pongs. A
 circle orbits. No update for 5 s hovers; no update for 15 s returns home.
 ABORT, the geofence margin (15 m) and the 120 m cap also return home. The
 pilot takes over by leaving GUIDED with the mode switch.

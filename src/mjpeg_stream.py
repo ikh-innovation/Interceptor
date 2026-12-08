@@ -13,6 +13,31 @@ import cv2
 _BOUNDARY = "seekerframe"
 
 
+def drone_identity():
+    """Stable id for this Jetson. The Wi-Fi address is not the id."""
+    serial = ""
+    for path in ("/proc/device-tree/serial-number",
+                 "/sys/firmware/devicetree/base/serial-number"):
+        try:
+            with open(path, "rb") as f:
+                serial = f.read().strip(b"\x00\n \t").decode("ascii", "replace").strip()
+        except OSError:
+            serial = ""
+        if serial:
+            break
+    machine = ""
+    try:
+        with open("/etc/machine-id") as f:
+            machine = f.read().strip()
+    except OSError:
+        pass
+    try:
+        name = socket.gethostname() or "drone"
+    except OSError:
+        name = "drone"
+    return {"id": serial or machine or name, "name": name}
+
+
 class MJPEGServer:
     """Drone-side HTTP API for the laptop ground planner.
 
@@ -24,8 +49,9 @@ class MJPEGServer:
     """
 
     CONTROL_KEYS = ("mode", "sky", "follow", "cam", "engine", "stabilization",
-                    "def", "fence", "target", "go", "clear")
-    ALL_KEYS = CONTROL_KEYS + ("abort",)
+                    "def", "fence", "target", "go", "clear", "param")
+    # abort and rtl are not lease-gated: either client can land or fly home.
+    ALL_KEYS = CONTROL_KEYS + ("abort", "rtl")
     LEASE_S = 2.0
 
     def __init__(self, port: int = 8080, quality: int = 70,
@@ -77,7 +103,9 @@ class MJPEGServer:
                     self.send_error(404)
 
             def _hello(self):
+                ident = drone_identity()
                 self._json(dict(service="seeker-drone", version=1,
+                                id=ident["id"], name=ident["name"],
                                 endpoints=["/state", "/stream", "/snapshot",
                                            "/cmd"]))
 

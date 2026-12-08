@@ -8,6 +8,7 @@ cycle() never returns stick overrides: the pilot's sticks stay with the pilot.
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 from time import perf_counter
@@ -19,6 +20,12 @@ CONF_DIR = os.path.expanduser("~/.config/wasp")
 DETECT_FILE = os.path.join(CONF_DIR, "detection.json")
 FENCE_FILE = os.path.join(CONF_DIR, "geofence.json")
 DETECT_SAVED = {"follow": bool, "cam": int, "sky": bool, "engine": int}
+# Names the gear may write on the flight controller. Values are the FC's units.
+FC_PARAMS = {
+    "RTL_ALT": (0.0, 12000.0),       # centimetres
+    "RTL_SPEED": (0.0, 2000.0),      # centimetres/second, 0 = controller default
+    "LAND_SPEED": (30.0, 200.0),     # centimetres/second
+}
 CAMERA_MOUNT_DEG = 90.0
 
 PHASES = ("PILOT", "FOLLOWING")
@@ -64,11 +71,34 @@ def save_detection_default(key, on, path=DETECT_FILE):
     return "" if _write_json(path, d) else "could not save on the Jetson"
 
 
+def parse_fc_param(value):
+    """(name, number) for a whitelisted flight-controller setting."""
+    text = str(value).strip()
+    if "=" not in text:
+        raise ValueError("param: NAME=value")
+    name, raw = text.split("=", 1)
+    name = name.strip().upper()
+    if name not in FC_PARAMS:
+        raise ValueError("param: not a flight setting")
+    try:
+        num = float(raw)
+    except ValueError:
+        raise ValueError("param: a number")
+    lo, hi = FC_PARAMS[name]
+    if not math.isfinite(num) or not (lo <= num <= hi):
+        raise ValueError("param: %s must be between %g and %g" % (name, lo, hi))
+    return name, num
+
+
 def command(m, key, value, now=None):
     """Dispatch a command from the ground planner."""
     value = str(value)
     if key == "abort":
         return m.request_abort()
+    if key == "rtl":
+        return m.request_rtl()
+    if key == "param":
+        return m.set_fc_param(value)
     if key == "fence":
         return m.set_fence(value)
     if key == "target":
@@ -138,12 +168,47 @@ class Mission:
         return ""
 
     def request_abort(self):
+        """Land on the spot. RTL is request_rtl."""
         if not self.target.active:
             return "not following"
         self.target.request_abort()
         return ""
 
+    def request_rtl(self):
+        if not self.target.active:
+            return "not following"
+        self.target.request_rtl()
+        return ""
+
+    def set_fc_param(self, value):
+        """Write one whitelisted parameter on the flight controller."""
+        try:
+            name, num = parse_fc_param(value)
+        except ValueError as exc:
+            return str(exc)
+        fc = getattr(self.mapper, "backend", None) or self.mapper
+        if fc is None or not getattr(fc, "linked", False):
+            return "no FC link"
+        if not hasattr(fc, "set_param") or not fc.set_param(name, num):
+            return "the FC did not take %s" % name
+        params = getattr(fc, "params", None)
+        if isinstance(params, dict):
+            params[name] = num
+        return ""
+
     # ---- the cycle (MAVLink TX thread) ---------------------------------------
+
+    def _fc_params(self):
+        fc = getattr(self.mapper, "backend", None) or self.mapper
+        raw = getattr(fc, "params", None) or {}
+        out = {}
+        for name in FC_PARAMS:
+            if name in raw and raw[name] is not None:
+                try:
+                    out[name] = float(raw[name])
+                except (TypeError, ValueError):
+                    pass
+        return out
 
     def _set_phase(self, phase, now, why=""):
         if phase == self.phase:
@@ -160,7 +225,9 @@ class Mission:
         """One tick from the TX thread."""
         self._position = ctx.get("position")
         self._fence_state = self.fence.check(self._position) if self.fence.points else (None, None)
-        self.target.keep_fc(now, self.mapper)
+        # The follower talks to the flight controller, not the commander wrapper.
+        fc = getattr(self.mapper, "backend", None) or self.mapper
+        self.target.keep_fc(now, fc)
         self.target.cycle(now, self)
         active = self.target.active
         self._set_phase("FOLLOWING" if active else "PILOT", now,
@@ -178,4 +245,5 @@ class Mission:
                        inside=self._fence_state[0],
                        edge_m=None if self._fence_state[1] is None else round(self._fence_state[1], 1)),
             camera_mount_deg=self.camera_mount_deg,
+            fc_params=self._fc_params(),
             target=self.target.snapshot())

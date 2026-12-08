@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace as _dc_replace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fc_control import AcroCommander, ControlLaw, commander_from_env
-from mjpeg_stream import MJPEGServer
+from mjpeg_stream import MJPEGServer, drone_identity
 import mission as mission_mod
 from follower import TargetFollower, search_radius
 from video_stabilization import VideoStabilizer, PreviewWorker, camera_gyro
@@ -41,7 +41,7 @@ def shrink_to(img, w, h):
 
 # Ground-planner commands the mission answers (mission.command); every other
 # key the HTTP server accepts is the tracker's own (detection, camera).
-MISSION_KEYS = ("abort", "fence", "target", "go", "clear")
+MISSION_KEYS = ("abort", "rtl", "fence", "target", "go", "clear", "param")
 TRACKER_KEYS = ("mode", "sens", "sky", "follow", "cam", "engine", "stabilization")
 
 class SkyDetector:
@@ -713,6 +713,8 @@ class DroneTracker:
             cam_capture=getattr(self, "cam_capture", None),
             cam_error=getattr(self, "cam_error", ""),
             video_stabilization=bool(getattr(self, "video_stabilization", False)),
+            drone_id=(ident := drone_identity())["id"],
+            drone_name=ident["name"],
             stabilization=getattr(self, "_stabilization_status", dict(source="off", ms=0.0)),
             preview_geometry=getattr(self, "_preview_geometry", None),
         )

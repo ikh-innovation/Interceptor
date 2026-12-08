@@ -11,9 +11,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 from geofence import Geofence
-from mission import Mission, command
-from wifi_target import (ALT_LIMIT, FENCE_MARGIN_M, HEIGHT_BELOW, TAKEOFF_ALT,
-                         WifiTarget)
+from mission import Mission, command, parse_fc_param
+from wifi_target import ALT_LIMIT, FENCE_MARGIN_M, TAKEOFF_ALT, WifiTarget
 
 
 def _square(lat, lon, half_m=40.0):
@@ -123,15 +122,14 @@ class WifiTargetTests(unittest.TestCase):
         self.assertGreaterEqual(vd, -5.0)
 
     def test_hold_at_the_target_altitude(self):
-        wt, fc, _mission = _airborne(target=(37.90, 23.70, 40.0))
-        want = max(8.0, min(40.0 - HEIGHT_BELOW, ALT_LIMIT - 2.0))
-        fc._alt = want
+        wt, fc, _mission = _airborne(target=(37.90, 23.70, 22.0))
+        fc._alt = 22.0
         fc.gotos.clear()
-        wt.set_target(37.90, 23.70, 40.0)
+        wt.set_target(37.90, 23.70, 22.0)
         time.sleep(0.6)
         _pump(wt, fc, _mission, 3)
         self.assertTrue(fc.gotos)
-        self.assertAlmostEqual(fc.gotos[-1][2], want, places=1)
+        self.assertAlmostEqual(fc.gotos[-1][2], 22.0, places=1)
 
     def test_stale_hovers_and_lost_returns_home(self):
         wt, fc, mission = _airborne()
@@ -159,24 +157,76 @@ class WifiTargetTests(unittest.TestCase):
         _pump(wt, fc, mission, 2)
         self.assertEqual(fc.mode_name, "RTL")
 
-    def test_abort_stays_active_until_disarm(self):
+    def test_abort_lands_on_the_spot(self):
         wt, fc, mission = _airborne()
         self.assertEqual(wt.request_abort(), "")
         _pump(wt, fc, mission, 2)
         self.assertTrue(wt.active)
-        self.assertEqual(wt.state, "RTL")
-        self.assertEqual(fc.mode_name, "RTL")
+        self.assertEqual(wt.state, "LAND")
+        self.assertEqual(fc.mode_name, "LAND")
         fc.armed = False
         _pump(wt, fc, mission, 2)
         self.assertFalse(wt.active)
         self.assertEqual(wt.state, "DONE")
 
-    def test_pilot_takeover_releases(self):
+    def test_rtl_flies_home(self):
         wt, fc, mission = _airborne()
-        fc.mode_name = "STABILIZE"
+        self.assertEqual(wt.request_rtl(), "")
         _pump(wt, fc, mission, 2)
+        self.assertTrue(wt.active)
+        self.assertEqual(wt.state, "RTL")
+        self.assertEqual(fc.mode_name, "RTL")
+
+    def test_geofence_during_the_climb_returns_home(self):
+        fc, mission = FakeFC(), StubMission()
+        fc.guided_takeoff = lambda alt: fc.takeoffs.append(alt)
+        mission.fence.points = [(0, 0), (0, 1), (1, 1), (1, 0)]
+        mission.fence.enabled = True
+        mission._fence_state = (True, 100.0)
+        wt = WifiTarget()
+        wt.keep_fc(time.perf_counter(), fc)
+        wt.set_target(37.95, 23.75, 40.0)
+        wt.request_go()
+        for _ in range(20):
+            _pump(wt, fc, mission, 1)
+            if wt.state == "TAKEOFF":
+                break
+        self.assertEqual(wt.state, "TAKEOFF")
+        mission._fence_state = (False, 0.0)
+        _pump(wt, fc, mission, 3)
+        self.assertEqual(fc.mode_name, "RTL")
+        self.assertEqual(wt.state, "RTL")
+        self.assertTrue(wt.active)
+        sent = len(fc.takeoffs)
+        _pump(wt, fc, mission, 3)
+        self.assertEqual(len(fc.takeoffs), sent)
+
+    def test_pilot_takeover_releases(self):
+        for mode in ("ACRO", "STABILIZE"):
+            wt, fc, mission = _airborne()
+            fc.mode_name = mode
+            _pump(wt, fc, mission, 2)
+            self.assertFalse(wt.active, mode)
+            self.assertEqual(wt.state, "DONE")
+            self.assertNotIn("GUIDED", fc.modes[1:])
+
+    def test_acro_during_the_climb_releases(self):
+        fc, mission = FakeFC(), StubMission()
+        fc.guided_takeoff = lambda alt: fc.takeoffs.append(alt)
+        wt = WifiTarget()
+        wt.keep_fc(time.perf_counter(), fc)
+        wt.set_target(37.95, 23.75, 40.0)
+        wt.request_go()
+        for _ in range(20):
+            _pump(wt, fc, mission, 1)
+            if wt.state == "TAKEOFF":
+                break
+        self.assertEqual(wt.state, "TAKEOFF")
+        fc.mode_name = "ACRO"
+        _pump(wt, fc, mission, 3)
         self.assertFalse(wt.active)
         self.assertEqual(wt.state, "DONE")
+        self.assertEqual(fc.mode_name, "ACRO")
 
 
 class CommandTests(unittest.TestCase):
@@ -190,7 +240,9 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(command(m, "abort", "1"), "not following")
         m.target.active = True
         self.assertEqual(command(m, "abort", "1"), "")
-        self.assertTrue(m.target._abort_requested)
+        self.assertEqual(m.target._end_mode, "LAND")
+        self.assertEqual(command(m, "rtl", "1"), "")
+        self.assertEqual(m.target._end_mode, "RTL")
         m.target.active = False
         pts = _square(37.9, 23.7)
         self.assertEqual(command(m, "fence", "set:" + json.dumps(pts)), "")
@@ -199,6 +251,20 @@ class CommandTests(unittest.TestCase):
         self.assertIsNone(m.target.snapshot()["target"])
         with self.assertRaises(ValueError):
             command(m, "msn", "1")
+
+    def test_flight_setting_is_written_on_the_controller(self):
+        class FC:
+            linked = True
+            params = {}
+            def set_param(self, name, value):
+                self.params[name] = value
+                return True
+        fc = FC()
+        m = Mission(fc)
+        self.assertEqual(command(m, "param", "RTL_ALT=1500"), "")
+        self.assertEqual(fc.params["RTL_ALT"], 1500.0)
+        self.assertIn("not a flight setting", command(m, "param", "ARMING_CHECK=0"))
+        self.assertEqual(parse_fc_param("LAND_SPEED=50"), ("LAND_SPEED", 50.0))
         self.assertIn("target", command(m, "target", "nope"))
 
 

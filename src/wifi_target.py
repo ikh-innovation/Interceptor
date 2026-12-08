@@ -9,9 +9,9 @@ drone follows.
 
 Safety:
   * Pilot takeover (switch moved, ACRO + throttle + CH8) works at all times.
-  * ABORT → RTL.
+  * RTL flies home. ABORT lands on the spot.
   * Above 120 m, or inside a drawn geofence and within 15 m of its edge
-    (or outside it), the follower commands RTL.
+    (or outside it), including during the climb, the follower commands RTL.
   * Target stale for TARGET_STALE_S → hover in place; stale for
     TARGET_LOST_S → RTL.
 """
@@ -27,9 +27,7 @@ EARTH_R = 6_371_000.0
 
 TAKEOFF_ALT   = 10.0     # metres above ground for the initial climb
 APPROACH_TOL  = 3.0      # metres — close enough to call "at target"
-HEIGHT_BELOW  = 15.0     # fly this many metres below the target
-MIN_ALT       = 8.0      # never below this (above home)
-ALT_LIMIT     = 120.0    # never above this (above home)
+ALT_LIMIT     = 120.0    # RTL above this (above home)
 FENCE_MARGIN_M = 15.0    # RTL when this close to a drawn geofence
 MAX_SPEED     = 15.0     # m/s horizontal approach speed cap
 CLIMB_SPEED   = 5.0      # m/s vertical
@@ -59,7 +57,7 @@ def _bearing(a, b):
 class WifiTarget:
     """Receive target positions and fly toward them in GUIDED."""
 
-    STATES = ("IDLE", "ARMING", "TAKEOFF", "FOLLOWING", "HOVER", "RTL", "DONE")
+    STATES = ("IDLE", "ARMING", "TAKEOFF", "FOLLOWING", "HOVER", "RTL", "LAND", "DONE")
 
     def __init__(self, log=None):
         self._lock = threading.Lock()
@@ -72,7 +70,7 @@ class WifiTarget:
         self.active = False          # True while arming/flying/hovering
         self._gen = None             # the generator driving the flight
         self._go_requested = False
-        self._abort_requested = False
+        self._end_mode = None          # "RTL" or "LAND", from the HTTP thread
         self.b = None                # the FC backend, set by keep_fc
         self.now = 0.0
         self.error = ""              # last error message
@@ -101,11 +99,20 @@ class WifiTarget:
             self.error = ""
             return ""
 
-    def request_abort(self):
+    def request_rtl(self):
+        """Fly home and land there."""
         with self._lock:
             if not self.active:
                 return "not following"
-            self._abort_requested = True
+            self._end_mode = "RTL"
+            return ""
+
+    def request_abort(self):
+        """Land on the spot."""
+        with self._lock:
+            if not self.active:
+                return "not following"
+            self._end_mode = "LAND"
             return ""
 
     # ---- called from the TX thread (AcroCommander._mission_tx) ---------------
@@ -132,10 +139,14 @@ class WifiTarget:
                 self.state = "ARMING"
                 self.error = ""
 
-        # Handle ABORT
-        if self._abort_requested:
-            self._abort_requested = False
-            self._do_abort()
+        # RTL flies home. ABORT lands on the spot.
+        end = None
+        with self._lock:
+            if self._end_mode:
+                end = self._end_mode
+                self._end_mode = None
+        if end:
+            self._do_end(end)
 
         # Step the generator
         if self._gen is not None:
@@ -148,22 +159,23 @@ class WifiTarget:
             except _TargetFail as exc:
                 self.log(f"[TARGET] FAIL: {exc}")
                 self.error = str(exc)
-                self._do_abort()
+                self._do_end("RTL")
 
-        # ABORT (and a failed start) drop the generator and command RTL.
+        # A return or a landing drops the generator and commands that mode.
         # Stay "following" until the FC disarms, then accept another GO.
         if self.active and self._gen is None and not getattr(self.b, "armed", False):
             self.active = False
-            self.state = "DONE" if self.state in ("RTL", "DONE") else "IDLE"
+            self.state = "DONE" if self.state in ("RTL", "LAND", "DONE") else "IDLE"
 
         return self.state
 
-    def _do_abort(self):
+    def _do_end(self, mode):
+        """Stop guiding and ask the FC for RTL or LAND. Active until disarm."""
         self._gen = None
         if self.b is not None and self.b.armed:
-            self.b.request_mode("RTL")
-            self.state = "RTL"
-            self.active = True   # stays active until disarm
+            self.b.request_mode(mode)
+            self.state = "LAND" if mode == "LAND" else "RTL"
+            self.active = True
         else:
             self.state = "IDLE"
             self.active = False
@@ -210,6 +222,8 @@ class WifiTarget:
         self.state = "ARMING"
         t0 = self.now
         while not b.armed:
+            if self._pilot_took_over():
+                return
             if self.now - t0 > ARM_TIMEOUT:
                 raise _TargetFail("the FC did not arm")
             yield
@@ -225,6 +239,22 @@ class WifiTarget:
         sent = -1e9
         t0 = self.now
         while True:
+            if self._pilot_took_over():
+                return
+            # Leaving the geofence during the climb is the same RTL as in the follow.
+            if self.state == "RTL":
+                if not b.armed:
+                    self.state = "DONE"
+                    self.active = False
+                    return
+                yield
+                continue
+            if self._outside_fence(mission_obj):
+                self.log("[TARGET] geofence — RTL")
+                b.request_mode("RTL")
+                self.state = "RTL"
+                yield
+                continue
             h = self._rel_alt()
             if h is not None and h >= TAKEOFF_ALT - 1.0:
                 break
@@ -248,13 +278,11 @@ class WifiTarget:
                 self.active = False
                 return
 
-            # Pilot takeover: mode changed away from GUIDED
-            mode = getattr(b, "mode_name", None)
-            if mode and mode not in ("GUIDED", "RTL", "LAND", "BRAKE", "SMART_RTL", "AUTO_RTL"):
-                self.log(f"[TARGET] pilot took over ({mode})")
-                self.state = "DONE"
-                self.active = False
+            # ACRO, STABILIZE, ALT_HOLD: the pilot's switch. Stop sending
+            # GUIDED commands. The TX thread already releases every stick.
+            if self._pilot_took_over():
                 return
+            mode = getattr(b, "mode_name", None)
 
             if mode in ("RTL", "LAND", "SMART_RTL", "AUTO_RTL"):
                 # FC is going home — just watch for disarm
@@ -308,8 +336,8 @@ class WifiTarget:
                 yield
                 continue
 
-            # Target altitude: below the target, clamped
-            tgt_alt = max(MIN_ALT, min(tgt[2] - HEIGHT_BELOW, ALT_LIMIT - 2.0))
+            # Fly at the target altitude. The 120 m cap still forces RTL.
+            tgt_alt = float(tgt[2])
 
             d = _dist(pos, (tgt[0], tgt[1]))
 
@@ -337,6 +365,16 @@ class WifiTarget:
             yield
 
     # ---- helpers -------------------------------------------------------------
+
+    def _pilot_took_over(self):
+        """True once the pilot has left GUIDED for a stick mode such as ACRO."""
+        mode = getattr(self.b, "mode_name", None)
+        if not mode or mode in ("GUIDED", "RTL", "LAND", "BRAKE", "SMART_RTL", "AUTO_RTL"):
+            return False
+        self.log(f"[TARGET] pilot took over ({mode})")
+        self.state = "DONE"
+        self.active = False
+        return True
 
     def _rel_alt(self):
         t = self.b.telemetry() if self.b else {}

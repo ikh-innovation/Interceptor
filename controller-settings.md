@@ -58,7 +58,7 @@ mission geometry. Change them only knowing what the missions will do.
 | `FS_EKF_ACTION` | 1 (LAND) | A failed EKF lands. |
 | `DISARM_DELAY` | 10 s | Auto-disarms on the ground after 10 s at zero throttle. |
 
-## 4. Return home (RTL): every mission ends with it, and so does ABORT
+## 4. Return home (RTL), and a landing on the spot (ABORT)
 
 | Parameter | Now | What it does |
 | --- | --- | --- |

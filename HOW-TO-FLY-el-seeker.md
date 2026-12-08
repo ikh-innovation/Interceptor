@@ -4,10 +4,11 @@ The Jetson flies GUIDED toward a target the laptop sends over Wi-Fi. The laptop
 and the drone have to be on the same network. The drone listens on port 8080.
 There is no phone UI and no cloud upload.
 
-The drone arms itself in GUIDED, climbs to 10 m, then flies 15 m below the
-target altitude (never below 8 m, never above 118 m). A target that stops
-updating makes it hover after 5 s and return home after 15 s. ABORT is RTL.
-Leaving a drawn geofence, or coming within 15 m of its edge, is also RTL.
+The drone arms itself in GUIDED, climbs to 10 m, then flies at the target
+altitude. A target that stops
+updating makes it hover after 5 s and return home after 15 s. RTL flies
+home. ABORT lands on the spot. Above 120 m, or leaving a drawn geofence, or
+coming within 15 m of its edge, including during the climb, is RTL.
 
 ## On the drone
 
@@ -37,9 +38,14 @@ python3 src/ground_planner.py
 
 Open http://127.0.0.1:9002
 
-The page probes the local /24 for something answering on port 8080 with
-`service: seeker-drone`. If it does not find the drone, type the Jetson IP and
-press Connect.
+The menu at the top left shows the drone this laptop last reached on this
+Wi-Fi, and its address, even when that address is not answering. Press Scan
+to check the network again. Nothing is searched until you press Scan. A
+drone on a different Wi-Fi stays hidden. Each one keeps the
+Jetson's own id, so a new Wi-Fi address still finds the same drone. Click
+the drone to connect. The gear on that row
+is detection and the return, landing and speed numbers: the planner sends
+them to the Jetson, and the flight numbers are written on the controller.
 
 ```bash
 python3 src/ground_planner.py --drone 192.168.x.x
@@ -58,10 +64,10 @@ python3 src/ground_planner.py --drone 192.168.x.x
    satellite tiles around the screen (`~/.cache/wasp-planner`).
 5. Pilot: transmitter on, mode switch **up** (ALT_HOLD), throttle **down**.
 
-## GO and ABORT
+## GO, RTL and ABORT
 
-**GO** arms in GUIDED, climbs, and follows. **ABORT** returns home and lands.
-After it disarms, GO can be used again.
+**GO** arms in GUIDED, climbs, and follows. **RTL** flies home and lands
+there. **ABORT** lands on the spot. After it disarms, GO can be used again.
 
 Pilot takeover: move the mode switch off GUIDED (up to middle, STABILIZE). The
 follower stops and the sticks are the pilot's. Throttle at middle once it is

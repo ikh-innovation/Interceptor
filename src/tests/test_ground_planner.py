@@ -4,6 +4,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -65,6 +66,98 @@ class PathTests(unittest.TestCase):
         self.assertNotIn("192.168.2.1", hosts)
         self.assertEqual(gp.hosts_on("10.0.0.1", 32), [])
 
+    def test_a_drone_keeps_its_id_when_the_address_changes(self):
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            book = gp.DroneBook(path)
+            book.remember("192.168.1.188", 8080, {"id": "", "name": "jetson"})
+            self.assertEqual(book.list()[0]["id"], "ip:192.168.1.188")
+            book.remember("192.168.1.188", 8080, {"id": "JETSON99", "name": "jetson"})
+            book.remember("10.0.0.9", 8080, {"id": "JETSON99", "name": "jetson"})
+            rows = {row["id"]: row for row in book.list()}
+            self.assertNotIn("ip:192.168.1.188", rows)
+            self.assertEqual(rows["JETSON99"]["ip"], "10.0.0.9")
+            self.assertEqual(rows["JETSON99"]["name"], "jetson")
+        finally:
+            os.remove(path)
+
+    def test_scan_keeps_a_known_drone_and_rotates_failed_addresses(self):
+        hosts = ["192.168.1.%d" % i for i in range(1, 11)]
+        states = {ip: "FAILED" for ip in hosts}
+        states["192.168.1.2"] = "REACHABLE"
+        pri, rest, cursor = gp.scan_targets(hosts, states, ["192.168.1.9"], 0, 3)
+        self.assertEqual(pri, ["192.168.1.9"])
+        self.assertIn("192.168.1.2", rest)
+        self.assertNotIn("192.168.1.9", rest)
+        first_failed = [ip for ip in rest if states.get(ip) == "FAILED"]
+        self.assertEqual(len(first_failed), 3)
+        pri2, rest2, cursor2 = gp.scan_targets(hosts, states, ["192.168.1.9"], cursor, 3)
+        self.assertEqual(pri2, ["192.168.1.9"])
+        second_failed = [ip for ip in rest2 if states.get(ip) == "FAILED"]
+        self.assertEqual(len(second_failed), 3)
+        self.assertNotEqual(first_failed, second_failed)
+        self.assertGreater(cursor2, cursor)
+        cold_pri, cold_rest, _ = gp.scan_targets(hosts, {}, ["192.168.1.9"], 0, 3)
+        self.assertEqual(cold_pri, ["192.168.1.9"])
+        self.assertEqual(len(cold_rest), len(hosts) - 1)
+
+    def test_only_a_drone_that_answers_is_listed(self):
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            book = gp.DroneBook(path)
+            book.remember("192.168.1.188", 8080, {"id": "JETSON99", "name": "jetson"})
+            book.remember("10.0.0.9", 8080, {"id": "OTHER", "name": "other"})
+            link = gp.Link(book=book)
+            orig_nets = gp.iface_networks
+            gp.iface_networks = lambda: [("192.168.1.145", 24)]
+            try:
+                link.found = [{"ip": "192.168.1.188", "port": 8080,
+                               "id": "JETSON99", "name": "jetson"}]
+                shown = link.live()["drones"]
+                self.assertEqual([row["ip"] for row in shown], ["192.168.1.188"])
+                self.assertEqual(shown[0]["id"], "JETSON99")
+                self.assertTrue(shown[0]["up"])
+
+                link.found = []
+                shown = link.live()["drones"]
+                self.assertEqual([row["ip"] for row in shown], ["192.168.1.188"])
+                self.assertFalse(shown[0]["up"])
+
+                link.host = "10.0.0.9"
+                link.connected = True
+                link.state_t = time.monotonic()
+                shown = link.live()["drones"]
+                self.assertEqual([row["ip"] for row in shown], ["10.0.0.9", "192.168.1.188"])
+                self.assertEqual(shown[0]["id"], "OTHER")
+                self.assertTrue(shown[0]["up"])
+                self.assertFalse(shown[1]["up"])
+            finally:
+                gp.iface_networks = orig_nets
+
+            calls = []
+
+            def fake_scan():
+                calls.append(1)
+                with link._lock:
+                    link.scanning = False
+
+            link._scan = fake_scan
+            link.scanning = True
+            self.assertFalse(link.discover())
+            self.assertEqual(calls, [])
+            link.scanning = False
+            self.assertTrue(link.discover())
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline and (not calls or link.scanning):
+                time.sleep(0.01)
+            self.assertEqual(calls, [1])
+            self.assertFalse(link.scanning)
+            self.assertTrue(link.discover())
+        finally:
+            os.remove(path)
+
     def test_hello_identifies_the_drone(self):
         self.assertTrue(gp.is_drone_hello(b'{"service":"seeker-drone","version":1}'))
         self.assertFalse(gp.is_drone_hello(b'{"service":"other"}'))
@@ -78,6 +171,28 @@ class PathTests(unittest.TestCase):
         self.assertEqual(gp.parse_ipv4("10.1.2.3"), "10.1.2.3")
         with self.assertRaises(ValueError):
             gp.parse_ipv4("10.1.2")
+
+    def test_target_moves_before_a_drone_is_chosen(self):
+        link = gp.Link()
+        link.start()
+        try:
+            link.set_geometry(dict(kind="line", points=[[37.9, 23.7], list(_north(37.9, 23.7, 200))],
+                                    alt=40, speed=20))
+            time.sleep(0.35)
+            first = link.live()["target_now"]
+            time.sleep(0.8)
+            second = link.live()["target_now"]
+            self.assertIsNotNone(first)
+            self.assertGreater(gp._metres((first["lat"], first["lon"]),
+                                          (second["lat"], second["lon"])), 5)
+            self.assertTrue(link.clear()["ok"])
+            time.sleep(0.35)
+            self.assertIsNone(link.live()["geometry"])
+            self.assertIsNone(link.live()["target_now"])
+            self.assertTrue(link.fence_op("clear")["ok"])
+            self.assertFalse(link.fence_op("on")["ok"])
+        finally:
+            link.stop()
 
 
 class _Drone(BaseHTTPRequestHandler):
@@ -127,7 +242,9 @@ class PlannerHttpTests(unittest.TestCase):
         self.drone.daemon_threads = True
         threading.Thread(target=self.drone.serve_forever, daemon=True).start()
         port = self.drone.server_address[1]
-        self.link = gp.Link(port=port)
+        fd, self.book_path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        self.link = gp.Link(port=port, book=gp.DroneBook(self.book_path))
         self.link.select("127.0.0.1", port)
         self.link.start()
         self.httpd = gp.make_server(self.link, "127.0.0.1", 0)
@@ -140,6 +257,10 @@ class PlannerHttpTests(unittest.TestCase):
         self.httpd.server_close()
         self.drone.shutdown()
         self.drone.server_close()
+        try:
+            os.remove(self.book_path)
+        except OSError:
+            pass
 
     def _post(self, path, obj):
         req = urllib.request.Request(
@@ -173,6 +294,16 @@ class PlannerHttpTests(unittest.TestCase):
             page = resp.read().decode()
         self.assertIn("Ground planner", page)
         self.assertIn("/api/go", page)
+        self.assertIn("/logo.svg", page)
+        self.assertIn("Search area", page)
+        self.assertIn("The drone searches at", page)
+        self.assertIn("Search move", page)
+        self.assertIn('id="burger"', page)
+        self.assertIn('id="rtl"', page)
+        self.assertIn(">ABORT<", page)
+        with urllib.request.urlopen(self.base + "/logo.svg", timeout=2) as logo:
+            self.assertEqual(logo.status, 200)
+            self.assertIn(b"<svg", logo.read(400))
         live = self._wait_live()
         self.assertTrue(live["connected"])
         self.assertEqual(live["host"], "127.0.0.1")
