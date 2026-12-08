@@ -248,7 +248,9 @@ class WifiTargetTests(unittest.TestCase):
             wt.set_auto_engage("1")
             wt.set_lock_s(0.4)
             wt.set_hit_mps(20)
-            self._clock(wt, fc, mission, 3.6, sight=(err_x, 0, 640, 480, 20, 20))
+            # The camera can only pitch as far as the box has room, so a
+            # centred box takes several seconds to reach the ceiling.
+            self._clock(wt, fc, mission, 8.5, sight=(err_x, 0, 640, 480, 20, 20))
             self.assertEqual(wt.state, "ENGAGE")
             vn, ve, _vd, _yaw = fc.vels[-1]
             return wt, fc, math.hypot(vn, ve)
@@ -265,6 +267,20 @@ class WifiTargetTests(unittest.TestCase):
         self.assertEqual(centred.state, "FOLLOWING")
         self.assertEqual(fc_c.params["WPNAV_SPEED"], 1500.0)
 
+    def test_a_level_target_keeps_the_speed_ceiling(self):
+        # In the 15° camera a same-height target sits about 15° below the
+        # crosshair. That is inside the frame, so the ceiling stays up.
+        ny = math.tan(math.radians(15.0)) / math.tan(math.radians(48.8 / 2.0))
+        ey = ny * (480 / 2.0)
+        wt, fc, _mission = _airborne()
+        wt.set_auto_engage("1")
+        wt.set_lock_s(0.4)
+        wt.set_hit_mps(20)
+        self._clock(wt, fc, _mission, 4.0, sight=(0.0, ey, 640, 480, 20, 20))
+        self.assertEqual(wt.state, "ENGAGE")
+        vn, ve, _vd, _yaw = fc.vels[-1]
+        self.assertGreater(math.hypot(vn, ve), 12.0)
+
     def test_engage_commands_round_trip(self):
         m = Mission(None)
         self.assertEqual(command(m, "engage", "1"), "")
@@ -273,6 +289,12 @@ class WifiTargetTests(unittest.TestCase):
         self.assertEqual(m.target._lock_s, 3.5)
         self.assertEqual(command(m, "hit", "12"), "")
         self.assertEqual(m.target._hit_mps, 12.0)
+        self.assertEqual(command(m, "hit", "30"), "")
+        self.assertEqual(m.target._hit_mps, 30.0)
+        self.assertEqual(command(m, "hit", "35"), "")
+        self.assertEqual(m.target._hit_mps, 35.0)
+        self.assertEqual(command(m, "hit", "80"), "")
+        self.assertEqual(m.target._hit_mps, 35.0)
         self.assertEqual(command(m, "engage", "0"), "")
         self.assertFalse(m.target._auto)
 

@@ -514,7 +514,7 @@ class Link:
         self.target_now = None
         self.auto_engage = False
         self.lock_s = 2.0
-        self.hit_mps = 20.0
+        self.hit_mps = 35.0
         self._lock = threading.Lock()
         self._stop = False
         self._thread = None
@@ -657,11 +657,11 @@ class Link:
         auto = bool(raw.get("auto"))
         try:
             lock_s = float(raw.get("lock_s", 2))
-            hit = float(raw.get("hit", 20))
+            hit = float(raw.get("hit", 35))
         except (TypeError, ValueError):
             raise ValueError("lock time and hit speed are numbers")
-        if not (0.5 <= lock_s <= 10) or not (5 <= hit <= 25):
-            raise ValueError("lock time 0.5–10 s, hit speed 5–25 m/s")
+        if not (0.5 <= lock_s <= 10) or not (5 <= hit <= 35):
+            raise ValueError("lock time 0.5–10 s, hit speed 5–35 m/s")
         with self._lock:
             self.auto_engage = auto
             self.lock_s = lock_s
@@ -1294,10 +1294,10 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
           <input id="lock" type="number" value="2" min="0.5" max="10" step="0.5">
         </label>
         <label>Hit m/s
-          <input id="hit" type="number" value="20" min="5" max="25" step="1">
+          <input id="hit" type="number" value="35" min="5" max="35" step="1">
         </label>
       </div>
-      <p class="fine">Off: look at the box and hold. On: after the lock time, hit it. Hit speed is the ceiling. The drone uses less while the box is off centre.</p>
+      <p class="fine">Off: look at the box and hold. On: it keeps its closing speed, matches the target's sideways speed, then after the lock time flies a collision course. Hit speed is the chase ceiling, from 5 to 35 m/s. The drone uses less when the box is near the edge of the picture or the turn is hard.</p>
     </section>
     <div id="armed">Armed</div>
     <div class="actions">
@@ -1364,7 +1364,7 @@ function pushOptions() {
   post("/api/options", {
     auto: document.getElementById("auto").checked,
     lock_s: Number(document.getElementById("lock").value || 2),
-    hit: Number(document.getElementById("hit").value || 20)
+    hit: Number(document.getElementById("hit").value || 35)
   }).then(showErr);
 }
 document.getElementById("auto").addEventListener("change", pushOptions);

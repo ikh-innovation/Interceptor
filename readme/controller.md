@@ -39,13 +39,24 @@ mission geometry. Change them only knowing what the missions will do.
 
 | Parameter | Now | Used for |
 | --- | --- | --- |
-| `WPNAV_SPEED` / `WPNAV_SPEED_UP` / `WPNAV_SPEED_DN` | 2000 / 250 / 250 | Speeds the FC flies GUIDED targets and RTL at. |
+| `WPNAV_SPEED` / `WPNAV_SPEED_UP` / `WPNAV_SPEED_DN` | 2000 / 250 / 250 | Speeds the FC flies GUIDED targets and RTL at. Copter 4.6 only documents horizontal speed up to 2000 cm/s (20 m/s). It does not clamp a higher value. The saved 2000 stays, so RTL stays at 20 m/s. |
 | `WPNAV_ACCEL` / `WPNAV_ACCEL_Z` | 500 / 200 | How hard the FC brakes on RTL and on a stop. |
 | `RTL_ALT` | 1500 | Every mission returns with RTL: at least 15 m before flying home. |
 | `DISARM_DELAY` | 10 s | Armed and still on the ground, the FC disarms itself after this. |
 | `BATT_FS_LOW_ACT` / `BATT_LOW_VOLT` | 1 (LAND) / 10.5 V | The battery check needs the pack at least 0.3 V above the FC's low level. |
 | `FS_GCS_ENABLE` / `FS_GCS_TIMEOUT` | 1 (RTL) / 2 s | M7 (link loss) needs it: the Jetson goes silent and the FC flies home by itself. Missions set it to 0 for ARM and restore it at once. |
 | `FENCE_ENABLE`, `FENCE_TYPE`, `FENCE_ALT_MAX` | 0 | See the last row of section 1. |
+
+## 2b. Written only while looking or engaging
+
+The table above is what the board keeps. For a look or an engage the Jetson
+writes the values below, then writes the previous numbers back. `ANGLE_MAX`
+stays 4000.
+
+| Phase | What it writes | Why |
+| --- | --- | --- |
+| Look, Auto-engage off | `WPNAV_ACCEL` 100 (1 m/s²) | A harder stop pitches the nose up and the 15° camera loses the box. |
+| Look, Auto-engage on, and Engage | `WPNAV_SPEED` = the hit ceiling in cm/s (default 3500, which is 35 m/s), `WPNAV_ACCEL` 687, `WPNAV_SPEED_UP` and `WPNAV_SPEED_DN` = min(hit, 10) m/s in cm/s, `WPNAV_ACCEL_Z` 400 | The sideways lead starts during the lock, so the ceilings are already up. The command itself is slower while the box is near the edge of the picture or the turn is hard. Climb stays at 10 m/s. `ANGLE_MAX` stays 4000: that is lean, not top speed. |
 
 ## 3. Failsafes: the pilot decides these
 

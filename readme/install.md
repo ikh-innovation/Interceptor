@@ -109,7 +109,7 @@ the shared model files.
 
 Stabilization starts OFF. It uses full-frame black padding and fresh existing
 gyro rates when mounting/axes are known; otherwise optical flow. It changes the
-preview only. See [stabilization details](src/VIDEO_STABILIZATION.md).
+preview only. See [stabilization details](video.md).
 
 ## 4b. Replacement flight controller, camera or settings
 
@@ -129,9 +129,9 @@ Everything needed to rebuild the drone is in the repository:
 | What | Where |
 | --- | --- |
 | FC parameters (all 1271, read 2026-10-28, GPS and compass on) | `deploy/fc/TBS_LUCID_H7_2026-10-28.param` |
-| What each app-critical parameter does | `controller-settings.md` |
+| What each app-critical parameter does | [controller.md](controller.md) |
 | Detection settings (camera mode, sky gate, engine) | `deploy/wasp-config/detection.json` |
-| Mission procedure (Greek) | `HOW-TO-FLY-el-seeker.md` |
+| How to fly | [fly.md](fly.md) |
 
 **New FC (same model, ArduCopter):**
 1. Flash the same ArduCopter version.
@@ -147,13 +147,14 @@ Everything needed to rebuild the drone is in the repository:
 4. Run `fc_param_check.py` again without `--apply`: every line under "App, GPS and ARM
    checks" must read OK (`ACRO_TRAINER=0`, `RC_OVERRIDE_TIME=1`, `FLTMODE_CH=6` with switch
    low ACRO / middle STABILIZE / high ALT_HOLD, `SYSID_MYGCS=255`, `RC5_OPTION=154`, GPS in the
-   EKF, compass on and detected). All the values and why are in `controller-settings.md`.
+   EKF, compass on and detected). All the values and why are in [controller.md](controller.md).
 5. For a different FC model or frame, don't load the whole file. Set only
-   section 1 of `controller-settings.md` by hand.
+   section 1 of [controller.md](controller.md) by hand.
 
 **New camera:** same IMX219 module, nothing to change. For another sensor or
 lens, measure the field of view and set `CAM_HFOV_DEG`, `CAM_VFOV_DEG` and the
-`CAM_MODES` table (section 4). The mount stays at 90°.
+`CAM_MODES` table (section 4). The mount is 15° above the horizon
+(`camera-mount-15.png`).
 
 **App settings:** with identical hardware, copy them before the first start:
 `mkdir -p ~/.config/wasp && cp deploy/wasp-config/detection.json ~/.config/wasp/`.
@@ -168,7 +169,7 @@ Mission Planner, outdoors. The ground planner must show a GPS position before GO
 position): power up flat, mode switch UP (ALT_HOLD), throttle and arm switch
 down. On the laptop, `python3 src/ground_planner.py` must show **connected**,
 a position and the camera. Do not press GO with the props on. See
-`HOW-TO-FLY-el-seeker.md`.
+[fly.md](fly.md).
 
 ## 5. Start manually, then install automatic startup
 
@@ -233,5 +234,5 @@ systemctl --user start wasp-tracker
 ```
 
 Verify startup after reboot while disarmed. Flying is in
-`HOW-TO-FLY-el-seeker.md`: same Wi-Fi, then `python3 src/ground_planner.py` on
+[fly.md](fly.md): same Wi-Fi, then `python3 src/ground_planner.py` on
 the laptop.

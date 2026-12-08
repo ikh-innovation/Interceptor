@@ -171,7 +171,7 @@ Every line under "App, GPS and ARM checks" must read **OK**:
 - `RC5_OPTION=154`
 - GPS in EKF, compass on and detected
 
-See `controller-settings.md` for full details on every critical parameter.
+See [controller.md](controller.md) for full details on every critical parameter.
 
 ---
 
@@ -336,7 +336,7 @@ print('Mode:', j.get('fc_mode','--'))
 
 2. **From the laptop** (same Wi-Fi): `python3 src/ground_planner.py` and open
    http://127.0.0.1:9002 — status **connected**, camera picture live. See
-   `HOW-TO-FLY-el-seeker.md`.
+   [fly.md](fly.md).
 
 ---
 
@@ -438,10 +438,12 @@ sudo journalctl -u nvargus-daemon -n 50
 
 | Document | What it covers |
 |----------|---------------|
-| `instructions.md` | Detailed hardware tuning (camera modes, FOV, FC env vars, SITL) |
-| `controller-settings.md` | Every FC parameter the app depends on and why |
-| `HOW-TO-FLY-el-seeker.md` | Pull, same Wi-Fi, `python3 src/ground_planner.py` |
-| `PROJECT-STATUS.md` | What is on this branch and how it fits together |
+| [overview.md](overview.md) | What the drone does on this branch |
+| [install.md](install.md) | Detailed hardware tuning (camera modes, FOV, FC env vars, SITL) |
+| [controller.md](controller.md) | Every FC parameter the app depends on and why |
+| [fly.md](fly.md) | Pull, same Wi-Fi, `python3 src/ground_planner.py` |
+| [status.md](status.md) | What is on this branch and how it fits together |
 | `deploy/fc/TBS_LUCID_H7_2026-10-28.param` | Reference FC parameter file |
 | `deploy/wasp-config/detection.json` | Detection settings (camera mode, sky gate, engine) |
-| `src/VIDEO_STABILIZATION.md` | Video stabilization details |
+| [video.md](video.md) | Video stabilization details |
+| [lte.md](lte.md) | LTE USB stick |
