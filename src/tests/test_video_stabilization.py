@@ -156,7 +156,7 @@ class LivePreviewTests(unittest.TestCase):
 
     def test_unsupported_or_stale_telemetry_uses_flow_and_cv_errors_recover(self):
         t, base = preview_tracker(), texture()
-        t.ap.mission = SimpleNamespace(camera_mount_deg=90, wasp=SimpleNamespace(enabled=False))
+        t.ap.mission = SimpleNamespace(camera_mount_deg=90)
         t.ap.backend = SimpleNamespace(attitude=lambda max_age: None)
         t.set_stabilization("on")
         self.assertIsNotNone(t._preview_transform(base, 100))

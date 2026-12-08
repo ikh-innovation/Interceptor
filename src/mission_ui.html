@@ -5,7 +5,7 @@
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<title>WASP</title>
+<title>SEEKER</title>
 <link rel="icon" type="image/svg+xml" href="/img/ikd-logo.svg">
 <style>
   @font-face{font-family:"U";src:url(/font/Ubuntu-R.ttf) format("truetype");font-weight:400;font-display:swap}
@@ -29,7 +29,6 @@
     user-select:none;-webkit-touch-callout:none}
   [hidden]{display:none!important}
   html,body,button,.app{touch-action:manipulation}
-  body[data-flight-mode="wasp"]{--acc:#2f66b8;--acc-ink:#fff}
   html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);overflow:hidden;
     font:15px/1.3 var(--sans)}
   .app{height:100%;display:flex;flex-direction:column;gap:8px;
@@ -42,7 +41,7 @@
   .brand{flex:1;min-width:0;overflow:hidden;white-space:nowrap;font:700 15px/1 var(--sans);letter-spacing:.22em;color:var(--ink)}
   .brand span{color:var(--acc);font-weight:500;letter-spacing:.14em;margin-left:6px;font-size:11px}
   .logo{flex:0 0 auto;display:block;height:38px;width:56px;object-fit:contain}
-  /* Top right: the battery (both modes), then the logo. */
+  /* Top right: the Jetson power and the drone battery, then the logo. */
   .topr{flex:0 0 auto;grid-area:logo;align-self:center;display:flex;align-items:center;gap:8px;min-width:0}
   .batt{display:flex;align-items:center;gap:5px;padding:5px 8px;border-radius:10px;border:1px solid var(--line);background:var(--bg2);
         color:var(--faint);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -83,98 +82,30 @@
   .tile .v.on:before{background:var(--acc)}
 
   .vidwrap{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:6px}
-  .belt{flex:0 0 46px;width:100%;display:flex;gap:6px}
-  .hbox{flex:0 0 76px;border-radius:12px;background:var(--ctl);border:1px solid var(--ctl);color:#fff;
-        display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
-        box-shadow:0 2px 8px rgba(16,19,23,.2);font-variant-numeric:tabular-nums}
-  .hbox b{font:700 15px/1 var(--mono)}
-  .hbox span{font:10.5px/1 var(--mono);color:var(--ctl-sub)}
   .toast{position:absolute;left:8px;right:8px;bottom:8px;display:none;padding:7px 10px;border-radius:9px;
          background:rgba(185,28,28,.92);color:#fff;font:500 13px/1.3 var(--sans);text-align:center}
   .toast.on{display:block}
-  .dial{flex:1 1 auto;min-width:0;position:relative;border-radius:12px;overflow:hidden;touch-action:none;
-        background:var(--ctl);border:1px solid var(--ctl);box-shadow:0 2px 8px rgba(16,19,23,.2)}
-  .dial canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-  .dial.off{opacity:.3}
-  .dial.drag{border-color:var(--acc);box-shadow:0 0 0 3px rgba(255,122,0,.45)}
   .vbox{position:relative;height:calc(100% - 52px);max-width:100%;aspect-ratio:var(--ar, 4 / 3);border-radius:var(--r);overflow:hidden;
         background:#000;border:1px solid var(--line);box-shadow:0 4px 16px rgba(16,19,23,.2)}
   .vbox img{width:100%;height:100%;display:block;object-fit:fill}
-  .arc{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-  .arc path{fill:none;vector-effect:non-scaling-stroke;stroke-linecap:round}
-  .arc .sh{stroke:rgba(0,0,0,.3);stroke-width:3.5;stroke-dasharray:7 6}
-  .arc .fg{stroke:var(--acc);stroke-width:1.8;stroke-dasharray:7 6;opacity:.85}
-  .arc.good .fg{stroke:#22c55e;opacity:.95}
-  .aim{position:absolute;width:7px;height:7px;transform:translate(-50%,-50%);border-radius:50%;
-       background:var(--acc);box-shadow:0 0 0 1.5px rgba(0,0,0,.45);pointer-events:none;opacity:.9}
-  .aim.good{background:#22c55e}
-  body[data-flight-mode="wasp"] .aim{width:13px;height:13px;border:1.5px solid #ef4444;background:transparent;
-       opacity:1;box-shadow:0 0 0 1px rgba(0,0,0,.6)}
-  body[data-flight-mode="wasp"] .aim::after{content:"";position:absolute;left:50%;top:50%;width:3px;height:3px;
-       transform:translate(-50%,-50%);border-radius:50%;background:#ef4444}
-  .tape{position:absolute;left:0;top:0;width:100%;height:26px;display:block;pointer-events:none;
-        background:linear-gradient(180deg,rgba(12,14,17,.85),rgba(12,14,17,.55));border-bottom:1px solid rgba(255,255,255,.12)}
   .tgt{position:absolute;width:7%;aspect-ratio:1/1;transform:translate(-50%,-50%);border:1.5px solid rgba(255,255,255,.75);
        border-radius:3px;box-shadow:0 0 0 1px rgba(0,0,0,.3);pointer-events:none;display:none}
   .badge{position:absolute;left:50%;top:34px;transform:translateX(-50%);padding:5px 12px;border-radius:999px;
          font:500 13px/1.2 var(--sans);color:#fff;background:rgba(12,14,17,.78);border:1px solid rgba(255,255,255,.15);
          white-space:nowrap}
-  .badge.good{background:#22c55e;border-color:#22c55e;color:#03220f}
 
-  .ctl{flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;padding:0 4px 0 0}
-  .pad{display:grid;grid-template-columns:repeat(3,clamp(64px,19vw,84px));gap:7px}
-  .pad .mid{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
-            font:11.5px/1.35 var(--mono);color:var(--dim);white-space:pre-line}
-  body[data-flight-mode="wasp"] .badge{top:12px}
-  body[data-flight-mode="wasp"] .vbox{height:100%}
-  .eng.countdown:disabled{opacity:1;background:var(--acc);color:var(--acc-ink);box-shadow:0 0 0 2px var(--acc)}
-  .eng.countdown strong{display:block;font:700 28px/1 var(--mono);margin-top:4px}
-  .btn{border:0;border-radius:var(--r);background:var(--ctl);color:#fff;
-       font:700 clamp(22px,6.4vw,27px)/1 var(--sans);height:clamp(54px,7.4vh,64px);touch-action:none;
-       position:relative;padding:0 0 12px;box-shadow:0 2px 6px rgba(16,19,23,.25);transition:transform .06s}
-  .btn small{position:absolute;left:0;right:0;bottom:6px;font:10px/1 var(--cond);letter-spacing:.1em;color:var(--ctl-sub)}
-  .btn.held{background:var(--acc);color:var(--acc-ink);transform:scale(.96)}
-  .btn.held small{color:var(--acc-ink)}
-  .btn.held.tx{animation:tx .6s ease-in-out infinite alternate}
-  @keyframes tx{from{box-shadow:0 0 0 3px rgba(255,122,0,.55)}to{box-shadow:0 0 0 7px rgba(255,122,0,.18)}}
-  .btn.refused{background:var(--bad);color:#fff}
-  .btn:disabled{opacity:.28}
-  .acts{display:flex;flex-direction:column;gap:12px}
-  .rbtn{width:74px;height:74px;border-radius:50%;padding:0;touch-action:none;position:relative;overflow:hidden;
-        font:700 10.5px/1.15 var(--sans);letter-spacing:.06em}
-  .lock{background:#fff;color:var(--ink);border:3px solid var(--ctl);box-shadow:0 2px 6px rgba(16,19,23,.2)}
-  .lock small{display:block;font:11px/1.1 var(--mono);letter-spacing:0;color:var(--acc);margin-top:2px}
-  .lock.on{border-color:var(--acc);box-shadow:0 0 0 4px rgba(255,122,0,.45)}
-  .rbtn.auto{height:38px;border-radius:19px;background:var(--ctl);color:#fff;border:2px solid var(--ctl)}
-  .auto small{display:block;font:9.5px/1.1 var(--mono);letter-spacing:0;color:var(--ctl-sub);margin-top:2px}
-  .auto.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);box-shadow:0 0 0 3px rgba(255,122,0,.35)}
-  .auto.on small{color:var(--acc-ink)}
-  .auto span{position:relative;display:block}
-  .auto.run:disabled{opacity:1}
-  .eng{border:3px solid #fff;background:#d62828;color:#fff;box-shadow:0 0 0 2px #d62828,0 3px 8px rgba(16,19,23,.3)}
-  .eng .fill{position:absolute;inset:0;background:#fff;opacity:0;transition:opacity .18s}
-  .eng span,.lock span{position:relative;display:block}
-  .eng.push{background:var(--acc);color:var(--acc-ink);box-shadow:0 0 0 2px var(--acc)}
-  .eng.go{background:var(--ok);box-shadow:0 0 0 2px var(--ok)}
-  .eng.go:disabled{opacity:1}
-  .rbtn:disabled{opacity:.3}
 
   .sheet{position:fixed;inset:0;z-index:7;display:none;flex-direction:column;background:var(--bg);
          padding:calc(12px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}
   .sheet.open{display:flex}
   .sheet.sub{z-index:8}
   .sheet .txt{font-size:14.5px;line-height:1.45;color:var(--dim);margin:0 0 12px}
-  .sheet .go{display:block;width:100%;margin-top:10px;padding:18px;border:0;border-radius:14px;background:#15171a;color:#fff;
-             font:700 16px/1 var(--sans);letter-spacing:.12em}
-  .sheet .go:disabled{opacity:.35}
   .sheet h3{flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;margin:0 0 14px;
             font:700 20px/1 var(--sans);letter-spacing:.14em;color:var(--ink)}
   .sheet h3 small{display:block;font:11px/1 var(--cond);letter-spacing:.1em;color:var(--faint);margin-top:6px}
   .sheet h3 button{width:52px;height:52px;border-radius:14px;border:1px solid var(--line);background:var(--bg2);
                    color:var(--ink);font-size:26px;line-height:1}
   .sheet .body{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch}
-  .sec{font:12px/1 var(--cond);letter-spacing:.14em;color:var(--faint);margin:4px 0 12px}
-  .grp{margin:0 0 18px}.grp .lbl{font:12px/1 var(--cond);color:var(--dim);letter-spacing:.1em;margin-bottom:8px}
   .seg{display:flex;gap:7px}.seg button{flex:1;border:1px solid var(--line);background:var(--bg2);color:var(--ink);
        border-radius:12px;padding:16px 2px 12px;font:700 15px/1 var(--sans);letter-spacing:.04em}
   .seg button i{display:block;font:normal 11px/1 var(--mono);color:var(--faint);margin-top:6px}
@@ -186,163 +117,48 @@
   .cat .ico{flex:0 0 auto;width:46px;height:46px;border-radius:13px;display:flex;align-items:center;justify-content:center;
             background:var(--ctl);color:#fff;font:700 17px/1 var(--sans)}
   .cat .ico svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-  .cat.auto .ico{background:var(--acc);color:var(--acc-ink)}
   .cat > div{flex:1;min-width:0}
   .cat b{display:block;font:700 15px/1.1 var(--sans);letter-spacing:.12em}
   .cat small{display:block;font:12.5px/1.35 var(--sans);color:var(--dim);margin-top:5px;letter-spacing:0}
   .cat .chev{flex:0 0 auto;color:var(--faint);font-size:22px}
-  .tag{flex:0 0 auto;padding:5px 9px;border-radius:999px;font:700 11px/1 var(--sans);letter-spacing:.1em;
-       background:var(--bg3);color:var(--faint);border:1px solid var(--line)}
-  .tag.on{background:var(--ok);color:#fff;border-color:var(--ok)}
   .phint{font:12.5px/1.45 var(--sans);color:var(--dim);background:var(--bg3);border:1px solid var(--line);
          border-radius:12px;padding:10px 12px;margin:0 0 16px}
   .phint b{color:var(--ink)}
-  .grp .help{font:12.5px/1.35 var(--sans);color:var(--faint);margin:-3px 0 9px}
-  .pcard{background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:14px 12px 2px;margin:0 0 14px}
-  .pcard > .sec{margin:0 0 12px;color:var(--acc);font-weight:700}
   .seg button.isdef::after{content:"DEFAULT";display:block;font:normal 9.5px/1 var(--sans);letter-spacing:.08em;
                             color:var(--faint);margin-top:5px}
   .seg button.on.isdef::after{color:var(--acc-ink)}
-  #sh_speed, #modechange, .pop{--acc:#1f3b63;--acc-ink:#ffffff}
-  :is(#sh_speed,.pop) .param-block{margin:0 0 14px;padding:16px;background:var(--bg2);border:1px solid var(--line);border-radius:16px}
-  :is(#sh_speed,.pop) .param-title{display:flex;align-items:center;gap:9px;margin:0 0 16px;font:700 15px/1.2 var(--sans);letter-spacing:.02em}
-  :is(#sh_speed,.pop) .param-title .num{display:flex;align-items:center;justify-content:center;width:25px;height:25px;border-radius:8px;background:var(--acc);color:#fff;font:700 12px/1 var(--mono)}
-  :is(#sh_speed,.pop) .param-title .tag{margin-left:auto}
-  :is(#sh_speed,.pop) .seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
-  :is(#sh_speed,.pop) .seg button{min-width:0;min-height:44px;padding:12px 3px;font-size:13px;letter-spacing:0;white-space:nowrap}
-  :is(#sh_speed,.pop) .seg button i{font-size:10px;letter-spacing:-.2px}
-  :is(#sh_speed,.pop) .seg button.isdef::after{display:none}
-  :is(#sh_speed,.pop) .grp{margin:0 0 16px;min-width:0}
-  :is(#sh_speed,.pop) .grp:last-child{margin-bottom:0}
-  :is(#sh_speed,.pop) .lbl{font:500 13px/1.25 var(--sans);letter-spacing:0;color:var(--dim)}
-  :is(#sh_speed,.pop) .gh{margin-bottom:7px;min-height:24px}
-  :is(#sh_speed,.pop) .gh .lbl{font-weight:500}
-  :is(#sh_speed,.pop) .detection-row{display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;gap:12px;margin-bottom:12px}
-  :is(#sh_speed,.pop) .detection-row:last-child{margin-bottom:0}
-  :is(#sh_speed,.pop) .detection-label{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0}
-  :is(#sh_speed,.pop) .detection-label .lbl{margin:0}
-  :is(#sh_speed,.pop) .parameter-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
-  :is(#sh_speed,.pop) .parameter-grid > .grp{margin:0}
-  :is(#sh_speed,.pop) .idle-input{display:flex;align-items:center;gap:10px;min-width:0}
-  :is(#sh_speed,.pop) .idle-input input{width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg3);color:var(--ink);font:700 16px var(--mono);user-select:text;-webkit-user-select:text}
-  :is(#sh_speed,.pop) .idle-input input:focus{outline:2px solid var(--acc);outline-offset:2px}
-  :is(#sh_speed,.pop) .idle-input span{color:var(--dim);font:13px var(--mono)}
-  :is(#sh_speed,.pop) .flight-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:16px;padding:4px;background:var(--bg3);border-radius:12px}
-  :is(#sh_speed,.pop) .flight-tabs button{min-height:40px;border:0;border-radius:9px;background:none;color:var(--dim);font:700 13px/1 var(--sans)}
-  :is(#sh_speed,.pop) .flight-tabs button[aria-expanded="true"]{background:var(--acc);color:#fff}
-  :is(#sh_speed,.pop) .ppane{padding:0}
-  :is(#sh_speed,.pop) .pcard{padding:12px;margin-bottom:12px;background:var(--bg3);border-radius:12px}
-  :is(#sh_speed,.pop) .pcard:last-child{margin-bottom:0}
-  :is(#sh_speed,.pop) .pcard > .sec{font:700 11px/1 var(--sans);letter-spacing:.07em;margin-bottom:14px}
-  :is(#sh_speed,.pop) .unsaved{width:26px;height:24px;padding:0;border:0;border-radius:6px;background:var(--bg3);color:var(--acc);font:700 15px/1 var(--sans)}
-  :is(#sh_speed,.pop) .unsaved.on{display:inline-flex;align-items:center;justify-content:center}
-  :is(#sh_speed,.pop) .reset{margin:12px 0 0;min-height:40px;padding:10px;font-size:12px;letter-spacing:0}
-  :is(#sh_speed,.pop) .mode-seg button{min-height:64px;font-size:14px}
-  :is(#sh_speed,.pop) .mode-seg button i{font:700 10px/1 var(--sans);letter-spacing:.08em;margin-top:8px}
-  :is(#sh_speed,.pop) .mount-chip{display:block;margin:10px 0 0 auto;padding:5px 8px;border:0;border-radius:7px;background:var(--bg3);color:var(--dim);font:500 11px/1 var(--sans)}
-  :is(#sh_speed,.pop) .mount-chip.warn{color:#8a5900;background:#fff6dc}
-  #waspfcstatus{margin:0 0 14px;color:var(--bad);font:500 12px/1.3 var(--sans)}
-  .profile-matrix{width:100%;margin-top:12px;border-collapse:collapse;table-layout:fixed;font:500 11px/1.3 var(--mono);text-align:center}
-  .profile-matrix caption{text-align:left;margin-bottom:7px;font:500 12px/1.3 var(--sans);color:var(--dim)}
-  .profile-matrix th,.profile-matrix td{padding:6px 3px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-  .profile-matrix th{font:500 10px/1.3 var(--sans);color:var(--dim)}
-  .profile-matrix th:first-child{width:28%;text-align:left}
-  .profile-matrix .selected{background:#edf3fc;color:var(--acc);font-weight:700}
-  @media(max-width:360px){.profile-matrix{font-size:10px}.profile-matrix th{font-size:9px}.profile-matrix th,.profile-matrix td{padding:5px 2px}}
-  :is(#sh_speed,.pop) #wasp_profiles{grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr))}
-  :is(#sh_speed,.pop) [data-wp="rate"] button{font-size:11px;padding-left:1px;padding-right:1px}
-  #wasp_advanced{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
-  #wasp_advanced summary{min-height:36px;color:var(--dim);font:500 13px/1.4 var(--sans);cursor:pointer}
-  #wasp_advanced .parameter-grid{margin-top:12px}
-  #wasp_advanced:not([open]) > .parameter-grid{display:none}
-  .align-view{position:relative;width:100%;max-width:280px;aspect-ratio:var(--ar, 4 / 3);margin-top:10px;border-radius:10px;overflow:hidden;background:#0b0d10}
-  .align-view img{width:100%;height:100%;display:block;object-fit:fill}
-  .align-arrow{position:absolute;left:50%;top:50%;width:46%;aspect-ratio:1;pointer-events:none;transform:translate(-50%,-50%) rotate(180deg);transition:transform .25s ease;
-       filter:drop-shadow(0 0 2px rgba(0,0,0,.85))}
-  .align-nose{position:absolute;left:50%;top:88%;transform:translate(-50%,-50%);padding:3px 8px;border-radius:999px;background:var(--warn);color:#1f1500;
-       font:700 11px/1 var(--cond);letter-spacing:.1em;transition:left .25s ease,top .25s ease;pointer-events:none}
-  .align-view.flash .align-arrow,.align-view.flash .align-nose{animation:alignflash .35s ease-in-out 4 alternate}
-  @keyframes alignflash{from{opacity:1}to{opacity:.15}}
-  @media (prefers-reduced-motion:reduce){.align-view.flash .align-arrow,.align-view.flash .align-nose{animation:none}.align-arrow,.align-nose{transition:none}}
-  .align-help{font:12.5px/1.35 var(--sans);color:var(--faint);margin:8px 0 0}
-  #modechange{z-index:110}
-  #modechange .q{letter-spacing:.04em}
-  #modechange button{font-size:14px;letter-spacing:0}
-  #modechange button:disabled{opacity:.4}
-  #mode_note:empty{display:none}
-  @media(min-width:620px){
-    :is(#sh_speed,.pop) .parameter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-    #pp_wasp .parameter-grid{grid-auto-flow:row dense}
-    #pp_wasp .no-det{grid-column:2}
-  }
-  @media(max-width:360px){#sh_speed.sheet{padding-left:12px;padding-right:12px}:is(#sh_speed,.pop) .param-block{padding:12px}:is(#sh_speed,.pop) .seg button{font-size:12px}:is(#sh_speed,.pop) .detection-row{grid-template-columns:82px minmax(0,1fr);gap:8px}}
-  .acc{margin:0 0 10px}
-  .acch{position:relative;display:flex;align-items:center;gap:12px;width:100%;min-width:0;padding:14px 12px;border-radius:16px;
-        border:1px solid #cdd3da;background:#e2e6eb;color:var(--ink);text-align:left;box-shadow:0 1px 2px rgba(16,19,23,.06)}
-  .acch[aria-expanded="true"]{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset,0 2px 10px rgba(16,19,23,.10)}
-  .acch .pt-ico{flex:0 0 auto;width:46px;height:46px;border-radius:13px;display:flex;align-items:center;justify-content:center;
-        background:var(--ctl);color:#fff;font:700 18px/1 var(--sans)}
-  .acch .pt-ico svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-  .acch[data-acc="auto"] .pt-ico{background:var(--acc);color:var(--acc-ink)}
-  .acch .pt-txt{flex:1;min-width:0}
-  .acch b{display:block;font:700 16px/1.1 var(--sans);letter-spacing:.12em}
-  .acch small{display:block;font:12.5px/1.35 var(--sans);color:var(--dim);margin-top:5px;
-        white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .acch .tag{flex:0 0 auto}
-  .acch .chev{flex:0 0 auto;color:var(--faint);font-size:24px;line-height:1;transition:transform .15s}
-  .acch[aria-expanded="true"] .chev{transform:rotate(90deg);color:var(--acc)}
-  .ppane{display:none;padding:10px 0 4px}.ppane.on{display:block}
-  #sh_speed > h3, #sh_speed > .body{width:100%;max-width:760px;margin-left:auto;margin-right:auto}
-  .grp .gh{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;min-height:22px}
-  .grp .gh .lbl{margin:0;color:var(--ink);font-weight:700}
+  .pop .param-block{margin:0 0 14px;padding:16px;background:var(--bg2);border:1px solid var(--line);border-radius:16px}
+  .pop .param-title{display:flex;align-items:center;gap:9px;margin:0 0 16px;font:700 15px/1.2 var(--sans);letter-spacing:.02em}
+  .pop .seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+  .pop .seg button{min-width:0;min-height:44px;padding:12px 3px;font-size:13px;letter-spacing:0;white-space:nowrap}
+  .pop .seg button i{font-size:10px;letter-spacing:-.2px}
+  .pop .seg button.isdef::after{display:none}
+  .pop .lbl{font:500 13px/1.25 var(--sans);letter-spacing:0;color:var(--dim)}
+  .pop .detection-row{display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;gap:12px;margin-bottom:12px}
+  .pop .detection-row:last-child{margin-bottom:0}
+  .pop .detection-label{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0}
+  .pop .detection-label .lbl{margin:0}
+  .pop .num-input{display:flex;align-items:center;gap:10px;min-width:0}
+  .pop .num-input input{width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg3);color:var(--ink);font:700 16px var(--mono);user-select:text;-webkit-user-select:text}
+  .pop .num-input input:focus{outline:2px solid var(--acc);outline-offset:2px}
+  .pop .num-input span{color:var(--dim);font:13px var(--mono)}
+  .pop .unsaved{width:26px;height:24px;padding:0;border:0;border-radius:6px;background:var(--bg3);color:var(--acc);font:700 15px/1 var(--sans)}
+  .pop .unsaved.on{display:inline-flex;align-items:center;justify-content:center}
+  @media(max-width:360px){.pop .param-block{padding:12px}.pop .seg button{font-size:12px}.pop .detection-row{grid-template-columns:82px minmax(0,1fr);gap:8px}}
   .unsaved{display:none;flex:0 0 auto;border:1px solid var(--warn);background:#fff6dc;color:#6b4a00;border-radius:999px;
            padding:5px 9px;font:700 10.5px/1 var(--sans);letter-spacing:.06em;white-space:nowrap}
   .unsaved.on{display:inline-block}
-  .fixed{flex:0 0 auto;font:10.5px/1 var(--cond);letter-spacing:.1em;color:var(--faint);white-space:nowrap}
 
   .seg button:disabled{opacity:.45}
-  .reset{display:block;width:100%;margin:4px 0 18px;padding:15px;border-radius:14px;border:1px dashed var(--faint);
-         background:none;color:var(--dim);font:700 13px/1 var(--sans);letter-spacing:.12em}
-  .row{display:flex;justify-content:space-between;align-items:center;width:100%;margin-top:6px;padding:16px;border-radius:12px;
-       border:1px solid var(--line);background:var(--bg2);color:var(--ink);font:700 15px/1 var(--sans);letter-spacing:.1em}
-  .row span{color:var(--faint);font-size:20px}
-  .row > div{flex:1;min-width:0;text-align:left}
   .log{font:12px/1.45 var(--mono);white-space:pre-wrap;word-break:break-word;color:#1d2229;-webkit-user-select:text;user-select:text}
   .log .ln{padding:6px 0;border-bottom:1px solid var(--line)}.log .t{color:var(--faint)}
   .log .m{color:#1f4f99}.log .r{color:#b44a00}.log .e{color:var(--bad)}
 
-  .row:disabled{opacity:.4}
-  .row small{display:block;font:11px/1.3 var(--sans);letter-spacing:0;color:var(--faint);margin-top:6px;text-align:left}
-  .ask{position:fixed;inset:0;z-index:8;display:none;align-items:center;justify-content:center;
-       background:rgba(16,19,23,.55);padding:20px}
-  .ask.on{display:flex}
-  .ask > div{background:var(--bg2);border-radius:18px;padding:22px 20px 18px;width:100%;max-width:340px;text-align:center;
-             box-shadow:0 12px 40px rgba(16,19,23,.35)}
-  .ask .q{font:700 15px/1.2 var(--sans);letter-spacing:.12em;color:var(--dim)}
-  .ask .deg{font:700 56px/1.05 var(--mono);color:var(--ink);margin:8px 0 4px}
-  .ask .sub{font-size:13.5px;color:var(--dim);min-height:1.3em}
-  .ask button{display:block;width:100%;margin-top:10px;padding:16px;border-radius:12px;font:700 16px/1 var(--sans);letter-spacing:.1em}
-  .ask .yes{border:0;background:var(--acc);color:var(--acc-ink);margin-top:18px}
-  .ask .no{border:2px solid var(--ctl);background:#fff;color:var(--ink)}
-  .defask{z-index:9}
-  .defask .dk{font:700 13px/1.2 var(--cond);letter-spacing:.14em;color:var(--faint);margin-top:14px}
-  .defask .deg{font:700 38px/1.1 var(--sans);margin:4px 0 8px}
-  .defask .sub{line-height:1.4}
-  .defask .yes{font-size:14.5px}.defask .no{font-size:14.5px}
   .cover{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;
          background:rgba(170,20,24,.95);color:#fff;z-index:9;text-align:center;padding:24px}
   .cover.on{display:flex}.cover b{font:700 26px/1.2 var(--sans);letter-spacing:.06em}.cover p{font-size:15px;max-width:22em;opacity:.92}
-  .pad,.acts{padding:8px;border-radius:18px;background:#2f343a;border:1px solid rgba(255,255,255,.08);
-             box-shadow:0 4px 14px rgba(16,19,23,.25)}
-  .pad .mid{color:#e4e8ec}
-  .btn:disabled{opacity:1;background:#454b52;color:rgba(255,255,255,.38)}
-  .btn:disabled small{color:rgba(255,255,255,.3)}
-  .rbtn:disabled{opacity:.6}
-  .ctl{padding:0}
   @media (max-height:780px){
     .app{gap:6px}.tile{padding:5px 7px 6px}
-    .btn{height:50px;padding-bottom:11px}.btn small{bottom:5px}.rbtn{width:66px;height:66px}.acts{gap:10px}
-    .rbtn.auto{height:34px}
   }
   @media (max-width:420px){ .brand span{display:none} }
   @media (max-width:370px){
@@ -352,13 +168,11 @@
   @supports (width:1cqw){
     .vidwrap{container-type:size}
     .vbox{height:auto;max-width:none;width:min(100cqw, (100cqh - 52px) * var(--ar, 4 / 3))}
-    .belt{width:min(100cqw, (100cqh - 52px) * var(--ar, 4 / 3))}
-    body[data-flight-mode="wasp"] .vbox{height:auto;width:min(100cqw, 100cqh * var(--ar, 4 / 3))}
   }
   .sheet > *{width:100%;max-width:760px;align-self:center}
   @media (hover:hover){
     button{cursor:pointer}
-    .btn:not(:disabled):not(.held):hover,.row:not(:disabled):hover,.seg button:hover{filter:brightness(1.06)}
+    .seg button:hover{filter:brightness(1.06)}
   }
 
   @media (min-width:700px){
@@ -378,27 +192,6 @@
     .tile .k{font-size:11px}.tile .v{font-size:clamp(12.5px,1.1vw,15px);margin-top:4px}
 
     .vbox{--K:clamp(48px, min(11cqh - 6px, 8.6cqw), 90px)}
-    .ctl{position:absolute;left:0;right:0;bottom:0;z-index:2;display:flex;justify-content:space-between;
-         align-items:flex-end;padding:0 calc(var(--K) * .22) calc(var(--K) * .22);pointer-events:none}
-    .pad,.acts{pointer-events:auto;padding:calc(var(--K) * .14);border-radius:calc(var(--K) * .32);
-               background:rgba(14,17,21,.5);border:1px solid rgba(255,255,255,.14);
-               -webkit-backdrop-filter:blur(10px) saturate(1.2);backdrop-filter:blur(10px) saturate(1.2);
-               box-shadow:0 6px 24px rgba(0,0,0,.35)}
-    .pad{grid-template-columns:repeat(3,var(--K));grid-template-rows:repeat(3,var(--K));gap:calc(var(--K) * .1)}
-    .btn{height:var(--K);padding:0 0 calc(var(--K) * .18);font-size:calc(var(--K) * .36);border-radius:calc(var(--K) * .2);
-         box-shadow:0 1px 3px rgba(0,0,0,.4)}
-    .btn small{bottom:calc(var(--K) * .09);font-size:calc(var(--K) * .125)}
-    .pad .mid{font-size:calc(var(--K) * .135);color:#e4e8ec;line-height:1.35}
-    .acts{display:flex;flex-direction:column;gap:calc(var(--K) * .2)}
-    .rbtn{width:calc(var(--K) * 1.16);height:calc(var(--K) * 1.16);font-size:calc(var(--K) * .14)}
-    .lock small{font-size:calc(var(--K) * .15)}
-    .rbtn.auto{height:calc(var(--K) * .5);border-radius:calc(var(--K) * .25)}
-    .auto small{font-size:calc(var(--K) * .11)}
-    .acts{gap:calc(var(--K) * .16)}
-    .vbox .btn:disabled{opacity:1;background:#3b4148;color:rgba(255,255,255,.38)}
-    .vbox .btn:disabled small{color:rgba(255,255,255,.3)}
-    .vbox .rbtn:disabled{opacity:.6}
-          .eng.countdown strong{font-size:calc(var(--K) * .4)}
   }
   @media (min-width:700px) and (orientation:portrait){ .vidwrap{justify-content:flex-start} }
   @media (min-width:700px) and (max-width:1000px){
@@ -412,67 +205,16 @@
   .nocam b{display:block;font:700 18px/1.2 var(--mono);color:var(--bad);margin-bottom:4px}
   .nocam span{display:block;font:12px/1.35 var(--mono);color:#ddd}
   .nocam[hidden]{display:none}
-  .mount-flash{position:absolute;left:50%;top:48px;transform:translateX(-50%);width:calc(100% - 32px);max-width:300px;padding:10px 14px;
-       border:2px solid var(--warn);border-radius:12px;background:rgba(43,30,0,.9);color:#fff;text-align:center;font:500 13px/1.35 var(--sans);
-       animation:mountflash .8s ease-in-out infinite alternate}
-  .mount-flash b{display:block;font:700 30px/1.05 var(--mono);color:var(--warn);margin-bottom:3px}
-  .mount-flash:disabled{opacity:.9}
-  .mount-flash[hidden]{display:none}
-  @keyframes mountflash{from{box-shadow:0 0 0 0 rgba(232,162,0,.8);border-color:var(--warn)}to{box-shadow:0 0 0 9px rgba(232,162,0,0);border-color:#fff1c2}}
-  @media (prefers-reduced-motion:reduce){.mount-flash{animation:none}}
-  .test-prompt{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:calc(100% - 32px);max-width:300px;padding:16px;border:1px solid #81a8e0;border-radius:12px;background:rgba(20,43,76,.9);color:#fff;text-align:center;font:500 14px/1.4 var(--sans);pointer-events:none}
-  .test-target{position:absolute;width:10%;height:10%;transform:translate(-50%,-50%);border:2px solid #2f66b8;box-shadow:0 0 0 1px rgba(255,255,255,.8);background:rgba(47,102,184,.08);pointer-events:none}
-  .vbox.test-picking{cursor:crosshair}
 
-  /* ---- WASP: three tiles, the video, four settings buttons, SAFEDOWN and ARM / LAUNCH */
-  body[data-flight-mode="wasp"] .ctl{display:none}
-  body[data-flight-mode="wasp"] .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
-  body[data-flight-mode="wasp"] .tile .k{letter-spacing:.04em}
-  .wasp-ui{flex:0 0 auto;display:flex;flex-direction:column;gap:10px;min-width:0}
-  .wtools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-  /* Portrait: the video as wide as the screen, the four settings buttons fill
-     the space down to SAFEDOWN and ARM. */
-  @media (orientation:portrait) and (max-width:699px){
-    body[data-flight-mode="wasp"] .vidwrap{flex:0 0 auto;height:min(calc((100vw - 24px) / (var(--ar, 4 / 3))), 50vh)}
-    body[data-flight-mode="wasp"] .wasp-ui{flex:1 1 auto;min-height:0}
-    body[data-flight-mode="wasp"] .wtools{flex:1 1 auto;min-height:0;max-height:330px;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:10px;margin-top:auto}
-    body[data-flight-mode="wasp"] .tool{min-height:0;flex-direction:row;gap:10px;font-size:13px}
-    body[data-flight-mode="wasp"] .tool .ico{width:36px;height:36px;border-radius:11px;flex:0 0 auto}
-    body[data-flight-mode="wasp"] .tool svg{width:20px;height:20px}
-  }
-  @media (orientation:portrait) and (max-width:699px) and (max-height:600px){
-    body[data-flight-mode="wasp"] .wtools{grid-template-columns:repeat(4,minmax(0,1fr));flex:0 0 auto}
-    body[data-flight-mode="wasp"] .tool{flex-direction:column;gap:4px;min-height:58px;font-size:10.5px}
-    body[data-flight-mode="wasp"] .tool .ico{width:30px;height:30px}
-    body[data-flight-mode="wasp"] .tool svg{width:20px;height:20px}
-  }
-  .tool{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-width:0;
-        min-height:clamp(64px,9vh,78px);padding:8px 4px;border:1px solid var(--line);border-radius:16px;background:var(--bg2);
-        color:var(--ink);font:700 11.5px/1.1 var(--sans);letter-spacing:.02em;box-shadow:0 1px 3px rgba(16,19,23,.08)}
-  .tool .ico{display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:11px;background:#e8eef8;color:var(--acc)}
-  .tool svg,.pop .pico svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-  .tool .tl{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .tool .chip{position:absolute;top:5px;right:5px;padding:2px 5px;border-radius:999px;background:var(--bg3);color:var(--faint);
-              font:700 8.5px/1.1 var(--sans);font-style:normal;letter-spacing:.06em}
-  .tool .chip.on{background:var(--ok);color:#fff}
-  .tool .chip.bad{background:var(--bad);color:#fff}
-  .tool:disabled{opacity:.5}
-  .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .wtools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .pop .pico svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .actions{display:grid;grid-template-columns:1fr;gap:10px}
   .big{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
        min-width:0;min-height:clamp(66px,10vh,86px);padding:8px 10px;border:0;border-radius:20px;color:#fff;
        touch-action:manipulation;transition:background .2s,box-shadow .2s,transform .06s}
   .big b{font:700 clamp(15px,4.6vw,19px)/1 var(--sans);letter-spacing:.1em;white-space:nowrap}
   .big small{max-width:100%;font:500 11px/1.2 var(--sans);opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .big:active:not(:disabled){transform:scale(.98)}
-  #b_safedown,#b_safedown:disabled{background:#c62828;opacity:1;box-shadow:0 4px 14px rgba(198,40,40,.32)}
-  #b_arm{background:#30353c;box-shadow:0 4px 14px rgba(16,19,23,.22)}
-  #b_arm.arming,#b_arm.arming:disabled{background:#e07b00;box-shadow:0 0 0 3px rgba(224,123,0,.25),0 4px 14px rgba(224,123,0,.3)}
-  #b_arm.arming b{font-variant-numeric:tabular-nums}
-  #b_arm.launch{background:#2f66b8;box-shadow:0 0 0 3px rgba(47,102,184,.25),0 4px 14px rgba(47,102,184,.35)}
-  #b_arm.flying{background:var(--ok)}
-  #b_arm:disabled{background:#a7aeb6;box-shadow:none;opacity:1}
-  #b_arm.flying:disabled{background:var(--ok)}
-  #b_arm .prog{position:absolute;left:0;bottom:0;height:5px;width:0;background:#fff;opacity:.75;transition:width .2s linear}
 
   .pop{position:fixed;inset:0;z-index:9;display:none;align-items:flex-end;justify-content:center;background:rgba(16,19,23,.5);
        padding:calc(10px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));--acc:#1f3b63;--acc-ink:#ffffff}
@@ -487,14 +229,13 @@
   .pmsg{display:none;padding:9px 14px;background:#fde8e8;color:var(--bad);font:600 13px/1.35 var(--sans);border-bottom:1px solid #f3c4c4}
   .pmsg.on{display:block}
   .pop .pbody{flex:1 1 auto;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:12px}
-  :is(#sh_speed,.pop) .pbody > .param-block{margin:0;padding:4px 2px;border:0;background:none}
-  :is(#sh_speed,.pop) .pbody .param-title{display:none}
+  .pop .pbody > .param-block{margin:0;padding:4px 2px;border:0;background:none}
+  .pop .pbody .param-title{display:none}
   @media (min-width:560px){.pop{align-items:center}}
 
   .fence-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
   .fence-dummy{margin:0 0 10px;padding:10px 12px;border-radius:12px;background:#fff3d6;border:2px solid var(--warn);color:#5c3d00;font:500 12.5px/1.35 var(--sans)}
   .fence-dummy b{display:block;font:700 13px/1.2 var(--sans);letter-spacing:.06em;color:#8a5900;margin-bottom:3px}
-  .tool .chip.warn{background:var(--warn);color:#2b1d00}
   .fence-status{flex:1;min-width:0;font:500 12.5px/1.3 var(--sans);color:var(--dim)}
   .fence-status.ok{color:var(--ok)}.fence-status.bad{color:var(--bad);font-weight:700}.fence-status.warn{color:#8a5900}
   .fmap{position:relative;width:100%;aspect-ratio:1/1;max-height:52vh;border-radius:14px;overflow:hidden;background:#1d2228;touch-action:none}
@@ -515,80 +256,26 @@
   .fence-save{display:block;width:100%;margin-top:14px;min-height:52px;border:0;border-radius:14px;background:#2f66b8;color:#fff;font:700 15px/1 var(--sans);letter-spacing:.06em}
   .fence-save:disabled{background:#a7aeb6}
 
-  @media (min-width:700px), (min-width:560px) and (orientation:landscape){
-    body[data-flight-mode="wasp"] .app{display:grid;grid-template-columns:minmax(0,1fr) clamp(250px,30vw,340px);grid-template-rows:auto minmax(0,1fr);
-      grid-template-areas:"header header" "vid side";gap:12px;padding-left:12px;padding-right:12px}
-    body[data-flight-mode="wasp"] .top{display:grid;grid-area:header;grid-template-columns:auto auto minmax(0,1fr) auto;grid-template-areas:"bur brand tiles logo";gap:8px;min-width:0}
-    body[data-flight-mode="wasp"] .burger{grid-area:bur}
-    body[data-flight-mode="wasp"] .brand{grid-area:brand;margin-left:0;font-size:15px;letter-spacing:.14em}
-    body[data-flight-mode="wasp"] .logo{grid-area:logo}
-    body[data-flight-mode="wasp"] .tiles{grid-area:tiles;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-self:center;height:50px;gap:0;overflow:hidden;background:var(--bg2);border:1px solid var(--line);border-radius:12px}
-    body[data-flight-mode="wasp"] .tile{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:6px 10px;border:0;border-left:1px solid var(--line);border-radius:0;background:none}
-    body[data-flight-mode="wasp"] .tile:first-child{border-left:0}
-    body[data-flight-mode="wasp"] .vidwrap{grid-area:vid;min-width:0;min-height:0;justify-content:center}
-    body[data-flight-mode="wasp"] .wasp-ui{grid-area:side;justify-content:space-between;min-height:0;overflow-y:auto}
-    body[data-flight-mode="wasp"] .wtools{flex:1 1 auto;min-height:0;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(0,1fr);max-height:300px}
-    body[data-flight-mode="wasp"] .tool{min-height:0}
-    body[data-flight-mode="wasp"] .big b{font-size:clamp(13px,1.5vw,18px);letter-spacing:.05em}
-  }
-  @media (min-width:560px) and (orientation:landscape) and (max-height:500px){
-    body[data-flight-mode="wasp"] .app{gap:8px;padding-top:6px;padding-bottom:8px}
-    body[data-flight-mode="wasp"] .burger{width:34px;height:34px}
-    body[data-flight-mode="wasp"] .logo{height:32px;width:46px}
-    body[data-flight-mode="wasp"] .tiles{height:40px}
-    body[data-flight-mode="wasp"] .tile .k{font-size:9px}
-    body[data-flight-mode="wasp"] .tile .v{font-size:10px;margin-top:3px}
-    .tool{min-height:50px;gap:3px;padding:5px 3px;font-size:10px;border-radius:12px}
-    .tool .ico{width:26px;height:26px;border-radius:8px}
-    .tool svg{width:17px;height:17px}
-    .big{min-height:56px;border-radius:16px}
-    .big b{font-size:14px}
-  }
 
   /* The menu: the logo, then the two flight modes as picture cards. */
   #sh_menu h3{justify-content:space-between}
   .menu-logo{display:block;height:64px;width:auto;max-width:60%}
   .menu-k{margin:6px 0 10px;font:700 12px/1 var(--cond);letter-spacing:.16em;color:var(--faint)}
-  .modecards{display:grid;grid-template-columns:1fr;gap:14px}
-  @media (min-width:560px){.modecards{grid-template-columns:1fr 1fr}}
-  .modecard{display:flex;flex-direction:column;padding:0;overflow:hidden;border-radius:20px;border:2px solid var(--line);background:#fff;
-    text-align:left;box-shadow:0 2px 10px rgba(16,19,23,.08);transition:transform .06s,box-shadow .2s}
-  .modecard svg{display:block;width:100%;height:auto;aspect-ratio:320/150}
-  .modecard .mc-foot{display:flex;align-items:center;gap:10px;padding:12px 14px}
-  .modecard .mc-foot > span{flex:1;min-width:0}
-  .modecard b{display:block;font:700 20px/1 var(--sans);letter-spacing:.16em;color:#30353c}
-  .modecard small{display:block;margin-top:6px;font:12.5px/1.3 var(--sans);color:#5b646e}
-  .modecard i{flex:0 0 auto;padding:6px 10px;border-radius:999px;background:#eceef1;color:#8b939d;font:700 11px/1 var(--sans);font-style:normal;letter-spacing:.1em}
-  .modecard.seeker.on{border-color:#ef7a1a;box-shadow:0 0 0 3px rgba(239,122,26,.25)}
-  .modecard.seeker.on i{background:#ef7a1a;color:#fff}
-  .modecard.wasp.on{border-color:#2f66b8;box-shadow:0 0 0 3px rgba(47,102,184,.25)}
-  .modecard.wasp.on i{background:#2f66b8;color:#fff}
-  .modecard:active:not(:disabled){transform:scale(.99)}
-  .modecard:disabled{opacity:.55}
-  .menu-mount{margin-top:14px;display:flex;justify-content:flex-end}
-  .menu-mount .mount-chip{margin:0;padding:8px 12px;border:0;border-radius:10px;background:#eceef1;color:#454b53;font:500 12px/1 var(--sans)}
-  .menu-mount .mount-chip.warn{color:#8a5900;background:#fff6dc}
-  /* ---- SEEKER: WASP's layout and geometry, its own light blue with orange details */
+  /* ---- SEEKER: light blue with orange details */
   .seekmode,.simtag{display:none}
   body[data-flight-mode="normal"]{--bg:#e2edf7;--bg2:#ffffff;--bg3:#eef5fb;--line:#c3d6e7;--txt:#1d2b38;--dim:#4c6176;
     --faint:#7b90a4;--ink:#1f2f3e;--ink2:#38495a;--ctl:#4a6078;--ctl-sub:#d3e1ee;--acc:#ef7a1a;--acc-ink:#ffffff}
-  body[data-flight-mode="normal"] :is(#sh_speed,.pop,#modechange){--acc:#e06d10;--acc-ink:#ffffff}
-  body[data-flight-mode="normal"] .seekmode{display:inline;margin-left:8px;color:var(--acc);letter-spacing:.18em}
+  body[data-flight-mode="normal"] .pop{--acc:#e06d10;--acc-ink:#ffffff}
+  body[data-flight-mode="normal"] .seekmode{display:inline;color:var(--acc);letter-spacing:.18em}
   body[data-flight-mode="normal"] .simtag:not([hidden]){display:inline-block;margin-left:8px;padding:3px 7px;border-radius:7px;background:var(--acc);
     color:#fff;font:700 11px/1 var(--sans);letter-spacing:.12em;vertical-align:2px}
-  /* Old Seeker screen gone: no pad, no heading belt or tape; the video gets the room. The dashed
-     aim line and its mark stay: before ENGAGE the target sits on the mark. */
-  body[data-flight-mode="normal"] .ctl,body[data-flight-mode="normal"] #tile_ai{display:none}
-  body[data-flight-mode="normal"] :is(.belt,.tape){display:none!important}
   body[data-flight-mode="normal"] .vbox{height:100%}
   body[data-flight-mode="normal"] .badge{top:12px;max-width:calc(100% - 20px);overflow:hidden;text-overflow:ellipsis}
   body[data-flight-mode="normal"] .msn-alert{top:12px}
   @supports (width:1cqw){ body[data-flight-mode="normal"] .vbox{height:auto;width:min(100cqw, 100cqh * var(--ar, 4 / 3))} }
   body[data-flight-mode="normal"] .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
   body[data-flight-mode="normal"] .tile .k{letter-spacing:.04em}
-  #tile_ast{cursor:pointer}
-  #tile_ast .k:after{content:" ›";color:var(--acc)}
-  /* The panel: the same boxes and distances as the WASP panel. */
+  /* The panel: three tools (the mission HUD in flight), then ABORT. */
   .seeker-ui{flex:0 0 auto;display:flex;flex-direction:column;gap:10px;min-width:0}
   .sktool{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-width:0;
         min-height:clamp(64px,9vh,78px);padding:8px 4px;border:1px solid var(--line);border-radius:16px;background:var(--bg2);
@@ -603,21 +290,6 @@
   body[data-flight-mode="normal"] #chip_sim{background:var(--acc);color:#fff;left:5px;right:auto}
   #s_abort,#s_abort:disabled{background:#c62828;opacity:1;box-shadow:0 4px 14px rgba(198,40,40,.32)}
   #s_abort:disabled{background:#e3a3a3;box-shadow:none}
-  #s_main{background:#30353c;box-shadow:0 4px 14px rgba(16,19,23,.22)}
-  #s_main.seek{background:var(--acc);box-shadow:0 0 0 3px rgba(239,122,26,.25),0 4px 14px rgba(239,122,26,.35)}
-  #s_main.engage{background:#d62828;box-shadow:0 0 0 3px rgba(214,40,40,.2),0 4px 14px rgba(214,40,40,.3)}
-  #s_main.flying,#s_main.flying:disabled{background:var(--ok);opacity:1}
-  #s_main:disabled{background:#a7aeb6;box-shadow:none;opacity:1}
-  .mh-cue{padding:7px 10px;border-radius:10px;background:#fde7d3;font:500 12.5px/1.3 var(--mono);color:var(--ink);white-space:pre-line}
-  .cue-status{margin:0 0 10px;padding:9px 12px;border-radius:12px;background:var(--bg2);border:1px solid var(--line);font:12.5px/1.4 var(--mono);color:var(--dim)}
-  .cue-status.bad{color:var(--bad)}
-  .cue-list{margin:0 0 12px}
-  .cue-item{display:flex;align-items:center;gap:10px;width:100%;margin:0 0 6px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);
-    background:var(--bg2);color:var(--ink);text-align:left}
-  .cue-item b{flex:0 0 auto;min-width:74px;font:700 14px/1.2 var(--mono)}
-  .cue-item span{flex:1;min-width:0;font:12.5px/1.3 var(--mono);color:var(--dim)}
-  .cue-item.on{border-color:#e06d10;box-shadow:0 0 0 2px #e06d10 inset}
-  .cue-item.stale{opacity:.5}
   .msn-hud{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:16px;background:var(--bg2);border:1px solid var(--line);
     font-variant-numeric:tabular-nums}
   .mh-top{display:flex;align-items:center;gap:8px}
@@ -645,19 +317,7 @@
     background:#dc2626;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.45);animation:msnflash .5s ease-in-out infinite alternate}
   .msn-alert b{flex:1;font:700 15px/1.25 var(--sans);letter-spacing:.03em}
   .msn-alert button{flex:0 0 auto;min-width:64px;min-height:44px;border:2px solid #fff;border-radius:10px;background:transparent;color:#fff;font:700 15px/1 var(--sans)}
-  .msn-offer{position:absolute;left:8px;right:8px;bottom:8px;z-index:3;display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:14px;
-    background:rgba(16,24,34,.92);border:2px solid var(--acc);color:#fff;box-shadow:0 8px 28px rgba(0,0,0,.5)}
-  .msn-offer.engage{border-color:#ef4444}
-  .msn-offer b{font:700 14.5px/1.3 var(--sans)}
-  .mo-btns{display:grid;grid-template-columns:1fr 1.3fr;gap:8px}
-  .mo-btns button{min-height:52px;border:0;border-radius:12px;font:700 16px/1 var(--sans);letter-spacing:.08em}
-  .mo-no{background:#4a6078;color:#fff}
-  .mo-yes{background:var(--acc);color:var(--acc-ink)}
-  .msn-offer.engage .mo-yes{background:#dc2626;color:#fff}
   @keyframes msnflash{from{background:#dc2626}to{background:#7f1d1d}}
-  .cue-bubbles{position:absolute;top:8px;right:8px;z-index:3;display:flex;gap:6px}
-  .cue-bubble{padding:5px 10px;border-radius:10px;background:rgba(245,158,11,.88);color:#1a1200;
-    font:700 13px/1 var(--mono);cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.4);white-space:nowrap}
   @media (prefers-reduced-motion:reduce){.msn-alert,.mh-warn{animation:none}}
   .msn-sheet .body{padding-bottom:12px}
   .msn-limits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 14px}
@@ -759,11 +419,11 @@
   .mr-verdict.PASS{background:var(--ok)}.mr-verdict.FAIL{background:var(--bad)}.mr-verdict.INCOMPLETE{background:var(--warn);color:#2b1d00}
   .mr-why{margin:0 0 10px;font:13.5px/1.4 var(--sans);color:var(--dim);overflow-wrap:anywhere}
   .mr-csv{margin:0;font:12px/1.4 var(--mono);color:var(--dim);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
-  /* Portrait phone: exactly the WASP rules (video full width, tools 2 x 2 filling down to the big buttons). */
+  /* Portrait phone: the video full width, the three tools fill down to ABORT. */
   @media (orientation:portrait) and (max-width:699px){
     body[data-flight-mode="normal"] .vidwrap{flex:0 0 auto;height:min(calc((100vw - 24px) / (var(--ar, 4 / 3))), 50vh)}
     body[data-flight-mode="normal"] .seeker-ui{flex:1 1 auto;min-height:0}
-    body[data-flight-mode="normal"] .wtools{flex:1 1 auto;min-height:0;max-height:330px;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:10px;margin-top:auto}
+    body[data-flight-mode="normal"] .wtools{flex:1 1 auto;min-height:0;max-height:300px;grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(0,1fr);gap:10px;margin-top:auto}
     .sktool{min-height:0;flex-direction:row;gap:10px;font-size:13px}
     .sktool .ico{width:36px;height:36px;border-radius:11px;flex:0 0 auto}
     .sktool svg{width:20px;height:20px}
@@ -774,7 +434,7 @@
     body.msn-run[data-flight-mode="normal"] .actions{flex:0 0 auto}
   }
   @media (orientation:portrait) and (max-width:699px) and (max-height:600px){
-    body[data-flight-mode="normal"] .wtools{grid-template-columns:repeat(4,minmax(0,1fr));flex:0 0 auto}
+    body[data-flight-mode="normal"] .wtools{grid-template-columns:repeat(3,minmax(0,1fr));flex:0 0 auto}
     .sktool{flex-direction:column;gap:4px;min-height:58px;font-size:10.5px}
     .sktool .ico{width:30px;height:30px}
     .sktool svg{width:20px;height:20px}
@@ -785,15 +445,13 @@
     .mh-link i{padding:4px 2px;font-size:9.5px}
   }
   @media (max-width:420px){ body[data-flight-mode="normal"] .simtag:not([hidden]){display:none} }
-  /* Phones: the title is just the mode name, the indicators keep their icons. */
-  @media (max-width:520px){ body[data-flight-mode="normal"] .brand .bw{display:none} body[data-flight-mode="normal"] .seekmode{margin-left:0} }
   @media (max-width:420px){ .batt.none b{display:none} }
   @media (max-width:380px){
     body[data-flight-mode="normal"] .brand{letter-spacing:.06em;font-size:12px}
-    body[data-flight-mode="normal"] .seekmode{margin-left:5px;letter-spacing:.08em}
+    body[data-flight-mode="normal"] .seekmode{letter-spacing:.08em}
     .topr{gap:5px}
   }
-  /* Wide or sideways: the WASP side panel, the same sizes. */
+  /* Wide or sideways: the side panel. */
   @media (min-width:700px), (min-width:560px) and (orientation:landscape){
     body[data-flight-mode="normal"] .app{display:grid;grid-template-columns:minmax(0,1fr) clamp(250px,30vw,340px);grid-template-rows:auto minmax(0,1fr);
       grid-template-areas:"header header" "vid side";gap:12px;padding-left:12px;padding-right:12px}
@@ -805,7 +463,7 @@
     body[data-flight-mode="normal"] .tile:first-child{border-left:0}
     body[data-flight-mode="normal"] .vidwrap{grid-area:vid;min-width:0;min-height:0;justify-content:center}
     body[data-flight-mode="normal"] .seeker-ui{grid-area:side;justify-content:space-between;min-height:0;overflow-y:auto}
-    body[data-flight-mode="normal"] .wtools{flex:1 1 auto;min-height:0;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(0,1fr);max-height:300px}
+    body[data-flight-mode="normal"] .wtools{flex:1 1 auto;min-height:0;grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(0,1fr);max-height:300px}
     .sktool{min-height:0}
     body[data-flight-mode="normal"] .seeker-ui .big b{font-size:clamp(13px,1.5vw,18px);letter-spacing:.05em}
   }
@@ -820,77 +478,42 @@
     .sktool .ico{width:26px;height:26px;border-radius:8px}
     .sktool svg{width:17px;height:17px}
     .mh-grid b{font-size:12px}
+    .big{min-height:56px;border-radius:16px}
   }
 </style></head>
-<body><div class="app">
+<body data-flight-mode="normal"><div class="app">
 
   <div class="top">
     <button class="burger" id="t_menu" aria-label="menu"><i></i><i></i><i></i></button>
-    <div class="brand"><span class="bw">WASP</span><b class="seekmode" data-only="normal">SEEKER</b><b class="simtag" id="simtag" hidden title="Connected to the ArduPilot simulator (SITL)">SIM</b></div>
+    <div class="brand"><b class="seekmode">SEEKER</b><b class="simtag" id="simtag" hidden title="Connected to the ArduPilot simulator (SITL)">SIM</b></div>
     <div class="topr"><div class="batt jet" id="jbatt" title="Jetson power (module input)"><svg class="jico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><b id="jtxt">--</b><small id="jw"></small></div><div class="batt" id="batt" title="Drone battery (from the FC)"><span class="bico"><i id="bfill"></i><em>!</em></span><b id="btxt">--</b><small id="bvolt"></small></div>
     <img class="logo" src="/img/ikd-logo.svg" alt="IKnowHow Defence"></div>
   </div>
 
   <div class="tiles">
     <div class="tile"><span class="k">FC mode</span><span class="v" id="c_mode">--</span></div>
-    <div class="tile" data-only="none" hidden><span class="k">Armed</span><span class="v" id="c_arm">--</span></div>
-    <div class="tile" data-only="none" hidden><span class="k">Heading</span><span class="v" id="c_hdg">--</span></div>
-    <div class="tile" data-only="normal"><span class="k">GPS/Compass</span><span class="v" id="c_sgps">--</span></div>
-    <div class="tile" data-only="normal" id="tile_ast" role="button" tabindex="0" aria-label="ASTERIX targets"><span class="k">ASTERIX</span><span class="v" id="c_ast">--</span></div>
-    <div class="tile" data-only="none" hidden><span class="k">Battery</span><span class="v" id="c_bat">--</span></div>
-    <div class="tile" data-only="none" hidden><span class="k">Target</span><span class="v" id="c_det">--</span></div>
-    <div class="tile" data-only="none" hidden><span class="k">Vibration</span><span class="v" id="c_vib">--</span></div>
+    <div class="tile"><span class="k">GPS/Compass</span><span class="v" id="c_sgps">--</span></div>
     <div class="tile" id="tile_ai"><span class="k" id="c_ai_k">Detector</span><span class="v" id="c_ai">--</span></div>
-    <div class="tile" data-only="wasp" hidden><span class="k">GPS/Compass</span><span class="v" id="c_gps">--</span></div>
   </div>
 
   <div class="vidwrap"><div class="vbox" id="vbox">
     <img id="v" src="/stream.mjpg" alt="">
-    <svg class="arc" id="arc" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <path class="sh" id="arc_sh" d="M0,40 L100,40"/><path class="fg" id="arc_fg" d="M0,40 L100,40"/></svg>
-    <div class="aim" id="aim"></div><div class="tgt" id="tgt"></div>
-    <div class="test-target" id="test_target" hidden></div>
-    <div class="test-prompt" id="test_prompt" role="status" hidden>Test mode is on.<br>Tap anywhere in the image to place a target.</div>
-    <canvas class="tape" id="tape"></canvas>
+    <div class="tgt" id="tgt"></div>
     <div class="badge" id="badge" style="display:none"></div>
-    <div class="cue-bubbles" id="cue_bubbles"></div>
     <div class="nocam" id="nocam" hidden><b>No camera</b><span>The app is running. Video stays off until a camera delivers frames.</span></div>
-    <button class="mount-flash" id="mount_flash" hidden><b>90°</b><span id="mount_flash_txt"></span></button>
     <div class="toast" id="toast"></div>
     <div class="msn-alert" id="msn_alert" role="alert" hidden><b id="msn_alert_t"></b><button id="msn_alert_ok">OK</button></div>
-    <div class="msn-offer" id="msn_offer" role="alertdialog" aria-labelledby="msn_offer_t" hidden><b id="msn_offer_t"></b>
-      <div class="mo-btns"><button class="mo-no" id="msn_offer_no">NO</button><button class="mo-yes" id="msn_offer_yes">YES</button></div></div>
-  </div>
-  <div class="belt">
-    <div class="dial off" id="dial" aria-label="pick a heading"><canvas id="dialc"></canvas></div>
-    <div class="hbox" id="hbox"><b id="alt">-- m</b><span id="vs">&nbsp;</span></div>
   </div></div>
 
-
-  <div class="wasp-ui" id="wasp_ui" data-only="wasp" hidden>
-    <div class="wtools" role="group" aria-label="WASP settings">
-      <button class="tool" id="tool_det" data-pop="pop_det"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="3.2"/><path d="M12 7.2v1.6M12 15.2v1.6M7.2 12h1.6M15.2 12h1.6"/></svg></span><span class="tl">Detection</span></button>
-      <button class="tool" id="tool_flight" data-pop="pop_flight"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/></svg></span><span class="tl">Flight</span></button>
-      <button class="tool" id="tool_test" data-pop="pop_test"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6.5L4.8 18.4A1.7 1.7 0 0 0 6.3 21h11.4a1.7 1.7 0 0 0 1.5-2.6L14 9.5V3"/><path d="M7.5 15h9"/></svg></span><span class="tl">Test mode</span><i class="chip" id="chip_test">OFF</i></button>
-      <button class="tool" id="tool_fence" data-pop="pop_fence"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 9.5 4l6 3 4.5-1.5v12L15.5 19l-6-3L4 18.5z"/><path d="M12 9.2a2.3 2.3 0 0 1 2.3 2.3c0 1.8-2.3 4-2.3 4s-2.3-2.2-2.3-4A2.3 2.3 0 0 1 12 9.2z"/></svg></span><span class="tl">Geofence</span><i class="chip" id="chip_fence">NONE</i></button>
-    </div>
-    <div class="actions">
-      <button class="big" id="b_safedown" aria-label="SafeDown: level, fly back to the launch point and land"><b>SAFEDOWN</b><small id="sdsub">level · fly home · land</small></button>
-      <button class="big arm" id="b_arm" data-action="arm" aria-label="ARM"><b id="armtxt">ARM</b><small id="armsub">&nbsp;</small><i class="prog" id="armprog"></i></button>
-    </div>
-  </div>
-
-  <div class="seeker-ui" id="seeker_ui" data-only="normal" hidden>
+  <div class="seeker-ui" id="seeker_ui">
     <div class="wtools" id="seeker_tools" role="group" aria-label="Seeker settings">
       <button class="sktool" data-pop="pop_det"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="3.2"/><path d="M12 7.2v1.6M12 15.2v1.6M7.2 12h1.6M15.2 12h1.6"/></svg></span><span class="tl">Detection</span></button>
-      <button class="sktool" data-pop="pop_flight"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/></svg></span><span class="tl">Flight</span></button>
       <button class="sktool msn-tool" id="tool_missions"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h11M9 12h11M9 19h11"/><path d="M4 4.5l1.2 1.2L7 4M4 11.5l1.2 1.2L7 11M4 18.5l1.2 1.2L7 18"/></svg></span><span class="tl">MISSIONS</span><i class="chip" id="chip_sim" hidden>SIM</i></button>
       <button class="sktool" data-pop="pop_fence"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 9.5 4l6 3 4.5-1.5v12L15.5 19l-6-3L4 18.5z"/><path d="M12 9.2a2.3 2.3 0 0 1 2.3 2.3c0 1.8-2.3 4-2.3 4s-2.3-2.2-2.3-4A2.3 2.3 0 0 1 12 9.2z"/></svg></span><span class="tl">Geofence</span><i class="chip" id="chip_sfence">NONE</i></button>
     </div>
     <div class="msn-hud" id="msn_hud" hidden aria-live="polite">
       <div class="mh-top"><b id="mh_name">--</b><span class="mh-state" id="mh_state">--</span></div>
       <div class="mh-step"><span class="mh-n" id="mh_n">--</span><span class="mh-txt" id="mh_step">--</span><span class="mh-t" id="mh_t">--</span></div>
-      <div class="mh-cue" id="mh_cue" hidden></div>
       <div class="mh-warn" id="mh_warn" hidden>PILOT: THROTTLE TO MIDDLE (a takeover with it down drops the drone)</div>
       <div class="mh-grid">
         <div><span>ALTITUDE</span><b id="mh_alt">--</b></div>
@@ -904,26 +527,7 @@
       <div class="mh-btns"><button class="mh-next" id="mh_next" hidden>NEXT</button><button id="mh_rtl" hidden>RTL · HOME</button><button id="mh_land" hidden>LAND HERE</button></div>
     </div>
     <div class="actions" id="seeker_actions">
-      <button class="big" id="s_abort" aria-label="ABORT: fly home (RTL)"><b>ABORT</b><small id="s_abort_sub">&nbsp;</small></button>
-      <button class="big" id="s_main" aria-label="SEEK"><b id="s_maintxt">SEEK</b><small id="s_mainsub">&nbsp;</small></button>
-    </div>
-  </div>
-
-  <div class="ctl">
-    <div class="pad" id="normal_pad">
-      <div></div>
-      <button class="btn" id="b_up" data-hold="up">▲<small>CLIMB</small></button>
-      <div></div>
-      <button class="btn" id="b_yl" data-hold="yawl" data-tap="l">⟲<small>LEFT</small></button>
-      <div class="mid" id="padmid">--</div>
-      <button class="btn" id="b_yr" data-hold="yawr" data-tap="r">⟳<small>RIGHT</small></button>
-      <div></div>
-      <button class="btn" id="b_dn" data-hold="down">▼<small>DESCEND</small></button>
-      <div></div>
-    </div>
-    <div class="acts">
-      <button class="rbtn lock" id="b_lock" aria-label="LOCK"><span id="locktxt">LOCK</span></button>
-      <button class="rbtn eng" id="b_eng" aria-label="ENGAGE"><div class="fill" id="engfill"></div><span id="engtxt">ENGAGE</span></button>
+      <button class="big" id="s_abort" aria-label="ABORT: no mission running"><b>ABORT</b><small id="s_abort_sub">&nbsp;</small></button>
     </div>
   </div>
 </div>
@@ -931,65 +535,17 @@
 <div class="sheet" id="sh_menu">
   <h3><img class="menu-logo" src="/img/ikd-logo.svg" alt="IKnowHow Defence"><button data-close aria-label="close">&#x2715;</button></h3>
   <div class="body">
-    <div class="menu-k">FLIGHT MODE</div>
-    <div class="modecards">
-      <button class="modecard seeker" data-flightmode="normal" aria-pressed="false" aria-label="Seeker drone">
-        <svg viewBox="0 0 320 150" aria-hidden="true">
-          <defs><linearGradient id="sk_sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfe5f7"/><stop offset="1" stop-color="#f4f9fd"/></linearGradient></defs>
-          <rect width="320" height="150" fill="url(#sk_sky)"/>
-          <path d="M0 132 Q80 118 160 128 T320 124 V150 H0Z" fill="#b9d3e8"/>
-          <g fill="none" stroke="#ef7a1a" stroke-linecap="round">
-            <path d="M228 40 a34 34 0 0 1 0 48" stroke-width="3" opacity=".9"/>
-            <path d="M240 28 a52 52 0 0 1 0 72" stroke-width="3" opacity=".6"/>
-            <path d="M252 16 a70 70 0 0 1 0 96" stroke-width="3" opacity=".35"/>
-          </g>
-          <g transform="translate(276 58)" fill="#33475b"><path d="M-14 0 L14 -3 L18 0 L14 3 Z"/><path d="M-2 -1 L4 -12 L8 -12 L5 -1Z M-2 1 L4 12 L8 12 L5 1Z"/><path d="M-12 -1 L-9 -6 L-7 -6 L-8 -1Z M-12 1 L-9 6 L-7 6 L-8 1Z"/></g>
-          <path d="M150 74 L262 52 L262 66 Z" fill="#ef7a1a" opacity=".18"/>
-          <g transform="translate(118 74)">
-            <rect x="-34" y="-5" width="68" height="10" rx="5" fill="#33475b"/>
-            <rect x="-14" y="-12" width="28" height="20" rx="7" fill="#ef7a1a"/>
-            <circle cx="16" cy="6" r="6" fill="#1f2f3e"/><circle cx="17.5" cy="5" r="2.4" fill="#9fd0f5"/>
-            <g fill="#33475b"><rect x="-38" y="-14" width="6" height="10" rx="2"/><rect x="32" y="-14" width="6" height="10" rx="2"/></g>
-            <g fill="#4a6078" opacity=".55"><ellipse cx="-35" cy="-16" rx="24" ry="3.2"/><ellipse cx="35" cy="-16" rx="24" ry="3.2"/></g>
-            <g stroke="#33475b" stroke-width="3" stroke-linecap="round"><path d="M-22 5 L-28 18"/><path d="M22 5 L28 18"/></g>
-          </g>
-          <g fill="#ef7a1a"><circle cx="40" cy="30" r="3"/><circle cx="56" cy="22" r="2"/><circle cx="30" cy="46" r="2"/></g>
-        </svg>
-        <span class="mc-foot"><span><b>SEEKER</b><small>ASTERIX cue · camera · AI</small></span><i>OFF</i></span>
-      </button>
-      <button class="modecard wasp" data-flightmode="wasp" aria-pressed="false" aria-label="Wasp drone">
-        <svg viewBox="0 0 320 150" aria-hidden="true">
-          <defs><linearGradient id="wp_sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f3b63"/><stop offset="1" stop-color="#2f66b8"/></linearGradient></defs>
-          <rect width="320" height="150" fill="url(#wp_sky)"/>
-          <g stroke="#ffffff" stroke-linecap="round" opacity=".5"><path d="M40 118 L120 80" stroke-width="3"/><path d="M60 128 L136 92" stroke-width="2"/><path d="M30 100 L104 66" stroke-width="2"/></g>
-          <g stroke="#9fb7d8" stroke-width="4" stroke-linecap="round"><path d="M62 146 L80 118 L98 146"/><path d="M70 132 L90 132"/></g>
-          <g transform="translate(176 62) rotate(-28)">
-            <path d="M-42 0 L30 -9 L50 0 L30 9 Z" fill="#ffffff"/>
-            <path d="M-6 -6 L14 -30 L24 -30 L12 -6Z M-6 6 L14 30 L24 30 L12 6Z" fill="#e8eef8"/>
-            <path d="M-38 -3 L-30 -16 L-24 -16 L-28 -3Z M-38 3 L-30 16 L-24 16 L-28 3Z" fill="#e8eef8"/>
-            <circle cx="40" cy="0" r="4" fill="#ef4444"/>
-          </g>
-          <g fill="none" stroke="#ef4444" stroke-width="3"><circle cx="268" cy="34" r="13"/><path d="M268 14 V22 M268 46 V54 M248 34 H256 M280 34 H288"/></g>
-          <g fill="#ffffff" opacity=".8"><circle cx="300" cy="120" r="2"/><circle cx="240" cy="132" r="1.6"/><circle cx="20" cy="20" r="1.6"/></g>
-        </svg>
-        <span class="mc-foot"><span><b>WASP</b><small>Launch · intercept · SafeDown</small></span><i>OFF</i></span>
-      </button>
-    </div>
-    <div class="menu-mount" id="menu_mount"><button class="mount-chip" id="mountstatus" disabled aria-label="Confirm camera angle">--°</button></div>
+    <button class="cat" data-pop="pop_det"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="3.2"/><path d="M12 7.2v1.6M12 15.2v1.6M7.2 12h1.6M15.2 12h1.6"/></svg></span><div><b>DETECTION</b><small>Sky gate · follower · camera · stabilization · engine</small></div><span class="chev">›</span></button>
+    <div class="menu-k">CAMERA</div>
+    <p class="txt" id="menu_cam">Camera angle 90° · fixed</p>
   </div>
 </div>
-<div class="sheet sub" id="sh_speed">
-  <h3><span>PARAMETERS</span><button data-close aria-label="close">&#x2715;</button></h3>
-  <div class="body">
-    <section class="param-block" id="flight_mode_params" aria-labelledby="flight_mode_title">
-      <h4 class="param-title" id="flight_mode_title"><span class="num">1</span>Flight mode</h4>
-      <div class="seg mode-seg" id="flightmodes">
-        <button data-flightmode="normal" aria-pressed="false" disabled>Seeker drone<i>OFF</i></button>
-        <button data-flightmode="wasp" aria-pressed="false" disabled>Wasp drone<i>OFF</i></button>
-      </div>
-    </section>
+<div class="pop" id="pop_det" role="dialog" aria-modal="true" aria-labelledby="pop_det_t"><div class="card">
+  <h3><span class="pico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="3.2"/><path d="M12 7.2v1.6M12 15.2v1.6M7.2 12h1.6M15.2 12h1.6"/></svg></span><span class="pt" id="pop_det_t">Detection settings</span><button data-popclose aria-label="close">&#x2715;</button></h3>
+  <div class="pmsg" role="alert"></div>
+  <div class="pbody">
     <section class="param-block" id="detection_params" aria-labelledby="detection_title">
-      <h4 class="param-title" id="detection_title"><span class="num">2</span>Detection</h4>
+      <h4 class="param-title" id="detection_title">Detection</h4>
       <div class="detection-row"><div class="detection-label"><div class="lbl">Sky gate</div></div><div class="seg" id="skyseg">
         <button data-sky="on">ON</button><button data-sky="off">OFF</button>
       </div></div>
@@ -1005,77 +561,8 @@
       <div class="detection-row"><div class="detection-label"><div class="lbl">Engine</div><button class="unsaved" data-save="det:engine" aria-label="Save engine default" title="Save default">↧</button></div><div><div class="seg" id="engseg">
         <button data-engine="640">640<i>px input</i></button><button data-engine="960">960<i>px input</i></button>
       </div></div></div>
-      <div class="detection-row" data-only="normal"><div class="detection-label"><label class="lbl" for="idle_seconds">Idle</label></div><div class="idle-input"><input id="idle_seconds" type="number" min="1" max="600" step="any" inputmode="decimal" aria-label="Idle seconds"><span>s</span></div></div>
-    </section>
-    <section class="param-block" id="flight_params" aria-labelledby="flight_params_title">
-      <h4 class="param-title" id="flight_params_title"><span class="num">3</span>Flight parameters<span class="tag" id="flight_mode_tag">SEEKER</span></h4>
-      <div id="normal_params" data-only="normal">
-        <div class="flight-tabs" role="group" aria-label="Seeker flight parameters">
-          <button id="ptab_semi" data-acc="semi" aria-expanded="true" aria-controls="pp_semi">Manual</button>
-          <button id="ptab_auto" data-acc="auto" aria-expanded="false" aria-controls="pp_auto">Auto <span id="autotag">OFF</span></button>
-        </div>
-        <div class="ppane on" id="pp_semi" role="region" aria-labelledby="ptab_semi">
-          <div class="parameter-grid">
-            <div class="grp"><div class="gh"><div class="lbl">Climb / descent</div><button class="unsaved" data-save="lvl:vert" aria-label="Save climb and descent default" title="Save default">↧</button></div><div class="seg" data-g="vert"></div></div>
-            <div class="grp"><div class="gh"><div class="lbl">Turn speed</div><button class="unsaved" data-save="lvl:yaw" aria-label="Save turn speed default" title="Save default">↧</button></div><div class="seg" data-g="yaw"></div></div>
-            <div class="grp"><div class="gh"><div class="lbl">Forward lean</div><button class="unsaved" data-save="lvl:push" aria-label="Save forward lean default" title="Save default">↧</button></div><div class="seg" data-g="push"></div></div>
-            <div class="grp"><div class="gh"><div class="lbl">AI speed</div><button class="unsaved" data-save="lvl:ai" aria-label="Save AI speed default" title="Save default">↧</button></div><div class="seg" data-g="ai"></div></div>
-          </div>
-        </div>
-        <div class="ppane" id="pp_auto" role="region" aria-labelledby="ptab_auto">
-          <div class="grp"><div class="lbl">Auto</div><div class="seg" id="autoseg"><button data-autoen="on">ON</button><button data-autoen="off">OFF</button></div></div>
-          <div id="autoparams"></div>
-          <button class="reset" id="autoreset">Reset Auto</button>
-        </div>
-      </div>
-      <div id="pp_wasp" data-only="wasp">
-        <div id="waspfcstatus" role="status" hidden></div>
-        <div class="parameter-grid">
-          <div class="grp"><div class="lbl">Launch throttle</div><div class="seg" data-wp="throttle" data-values="0.75,0.85,1" data-labels="75%,85%,100%"></div></div>
-          <div class="grp"><div class="lbl">Throttle ramp</div><div class="seg" data-wp="ramp" data-values="0,0.1,0.25,0.5" data-labels="OFF,0.1 s,0.25 s,0.5 s"></div></div>
-          <div class="grp"><div class="lbl">Steady steering</div><div class="seg" data-wp="steady" data-values="0,1" data-labels="OFF,ON"></div>
-            <p class="align-help">ON eases a large miss and waits before the stick reverses. OFF keeps today's steering. Same switch for Smooth, Standard, Responsive and Extra. Dynamic always brakes from the gyro.</p></div>
-          <div class="grp"><div class="lbl">Steering response</div><div class="seg" id="wasp_profiles" role="group" aria-label="Steering response"><button data-wasp-profile="smooth" aria-pressed="false">Smooth</button><button data-wasp-profile="standard" aria-pressed="false">Standard</button><button data-wasp-profile="responsive" aria-pressed="false">Responsive</button><button data-wasp-profile="extra" aria-pressed="false">Extra</button><button data-wasp-profile="dynamic" aria-pressed="false">Dynamic</button></div>
-            <p class="align-help" id="dynamic_help" hidden>Dynamic holds the lock on the crosshair. It uses the gyro between camera frames and brakes a pitch that is already too fast. Throttle, ramp and camera alignment still change. Straight, blend, rate, gain and lead stay fixed.</p>
-            <table class="profile-matrix" id="wasp_profile_matrix"><caption>Advanced settings by response</caption><thead><tr><th scope="col">Setting</th><th scope="col" data-profile-col="smooth">Smooth</th><th scope="col" data-profile-col="standard">Standard</th><th scope="col" data-profile-col="responsive">Responsive</th><th scope="col" data-profile-col="extra">Extra</th><th scope="col" data-profile-col="dynamic">Dynamic</th></tr></thead><tbody></tbody></table>
-          </div>
-        </div>
-        <details id="wasp_advanced"><summary>Advanced settings</summary><div class="parameter-grid">
-          <div class="grp"><div class="lbl">Straight launch</div><div class="seg" data-wp="straight" data-values="0,0.5,1,2" data-labels="OFF,0.5 s,1 s,2 s"></div></div>
-          <div class="grp"><div class="lbl">Steering blend</div><div class="seg" data-wp="blend" data-values="0.25,0.5,1" data-labels="0.25 s,0.5 s,1 s"></div></div>
-          <div class="grp"><div class="lbl">Steering rate</div><div class="seg" data-wp="rate" data-values="30,45,60,90,120" data-labels="30°/s,45°/s,60°/s,90°/s,120°/s"></div></div>
-          <div class="grp"><div class="lbl">Steering gain</div><div class="seg" data-wp="gain" data-values="2,4,6" data-labels="2,4,6"></div></div>
-          <div class="grp"><div class="lbl">Target lead</div><div class="seg" data-wp="lead" data-values="0,0.08,0.15" data-labels="0 ms,80 ms,150 ms"></div></div>
-          <div class="grp"><div class="lbl">Camera alignment</div><div class="seg" data-wp="camera_roll" data-values="0,90,180,270" data-labels="0°,90°,180°,270°"></div>
-            <div class="align-view" id="align_view"><img id="align_img" alt="Live camera" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
-              <svg class="align-arrow" id="align_arrow" viewBox="-50 -50 100 100" aria-hidden="true"><path d="M0 6V-34" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M0-47L-11-29H11Z" fill="#fff"/><circle r="5" fill="#fff"/></svg>
-              <span class="align-nose" id="align_nose">NOSE</span></div>
-            <p class="align-help" id="align_help" aria-live="polite"></p></div>
-        </div></details>
-      </div>
-    </section>
-    <section class="param-block" id="test_mode_params" data-only="wasp" hidden aria-labelledby="test_mode_title">
-      <h4 class="param-title" id="test_mode_title"><span class="num">4</span>Test mode</h4>
-      <div class="grp"><label class="lbl" for="test_centre_timer">Centre timer</label><div class="idle-input"><input id="test_centre_timer" type="number" min="0" max="60" step="any" value="3" inputmode="decimal" aria-label="Test target centre timer in seconds"><span>s</span></div></div>
-      <div class="seg" role="group" aria-label="Test mode"><button data-testmode="off" aria-pressed="true">OFF</button><button data-testmode="on" aria-pressed="false">ON</button></div>
-      <p class="test-help">Tap a target on the image. After LAUNCH WASP, it moves smoothly to the center over the Centre timer, then stays centered until Abort. Uses your steering settings instead of model detections. Saved automatically for this response. Default: 3 s.</p>
     </section>
   </div>
-</div>
-<div class="pop" id="pop_det" role="dialog" aria-modal="true" aria-labelledby="pop_det_t"><div class="card">
-  <h3><span class="pico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="3.2"/><path d="M12 7.2v1.6M12 15.2v1.6M7.2 12h1.6M15.2 12h1.6"/></svg></span><span class="pt" id="pop_det_t">Detection settings</span><button data-popclose aria-label="close">&#x2715;</button></h3>
-  <div class="pmsg" role="alert"></div>
-  <div class="pbody"></div>
-</div></div>
-<div class="pop" id="pop_flight" role="dialog" aria-modal="true" aria-labelledby="pop_flight_t"><div class="card">
-  <h3><span class="pico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/></svg></span><span class="pt" id="pop_flight_t">Flight parameters</span><button data-popclose aria-label="close">&#x2715;</button></h3>
-  <div class="pmsg" role="alert"></div>
-  <div class="pbody"></div>
-</div></div>
-<div class="pop" id="pop_test" role="dialog" aria-modal="true" aria-labelledby="pop_test_t"><div class="card">
-  <h3><span class="pico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6.5L4.8 18.4A1.7 1.7 0 0 0 6.3 21h11.4a1.7 1.7 0 0 0 1.5-2.6L14 9.5V3"/><path d="M7.5 15h9"/></svg></span><span class="pt" id="pop_test_t">Test mode</span><button data-popclose aria-label="close">&#x2715;</button></h3>
-  <div class="pmsg" role="alert"></div>
-  <div class="pbody"></div>
 </div></div>
 <div class="pop" id="pop_fence" role="dialog" aria-modal="true" aria-labelledby="pop_fence_t"><div class="card">
   <h3><span class="pico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 9.5 4l6 3 4.5-1.5v12L15.5 19l-6-3L4 18.5z"/><path d="M12 9.2a2.3 2.3 0 0 1 2.3 2.3c0 1.8-2.3 4-2.3 4s-2.3-2.2-2.3-4A2.3 2.3 0 0 1 12 9.2z"/></svg></span><span class="pt" id="pop_fence_t">Geofence</span><button data-popclose aria-label="close">&#x2715;</button></h3>
@@ -1094,33 +581,17 @@
         <button class="fbtn" id="fm_undo">Undo</button><button class="fbtn" id="fm_clear">Clear</button>
       </div>
       <div class="fence-circle"><label for="fm_radius" id="fm_radius_l">Circle around the drone</label>
-        <div class="idle-input"><input id="fm_radius" type="number" min="20" max="5000" step="10" value="150" inputmode="numeric"><span>m</span></div>
+        <div class="num-input"><input id="fm_radius" type="number" min="20" max="5000" step="10" value="150" inputmode="numeric"><span>m</span></div>
         <button class="fbtn" id="fm_circle">Make</button></div>
       <details class="fence-points"><summary>Type the points</summary>
         <p class="test-help">One point per line: latitude, longitude (decimal degrees). At least 3.</p>
         <textarea id="fm_points" rows="5" spellcheck="false" placeholder="37.97912, 23.71654&#10;37.98055, 23.71812&#10;37.97930, 23.72011"></textarea>
         <button class="fbtn" id="fm_usepts">Use these points</button></details>
       <button class="fence-save" id="fm_save">Save geofence</button>
-      <p class="test-help">A saved geofence is always on. In a WASP flight, leaving it starts SAFEDOWN at once: it levels, flies back to the GO spot and lands. ARM is refused while the drone is outside it or has no GPS position. Draw: drag a finger around the area, or tap the corners. Without GPS the map still works: Make puts the circle at the map centre.</p>
-      <p class="test-help" data-only="normal">Seeker missions: heading for the edge closer than the geofence margin, or leaving it, stops the mission and flies home (RTL) with an alarm on this phone. Every mission needs a geofence and checks its route against it before ARM.</p>
+      <p class="test-help">A saved geofence is always on. In a mission, heading for the edge closer than the geofence margin, or leaving it, stops the mission and flies home (RTL) with an alarm on this phone. Every mission needs a geofence and checks its route against it before it arms.</p>
+      <p class="test-help">Draw: drag a finger around the area, or tap the corners. Without GPS the map still works: Make puts the circle at the map centre.</p>
     </section>
 </div>
-</div></div>
-<div class="pop" id="pop_cue" role="dialog" aria-modal="true" aria-labelledby="pop_cue_t"><div class="card">
-  <h3><span class="pico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="7"/></svg></span><span class="pt" id="pop_cue_t">ASTERIX target</span><button data-popclose aria-label="close">&#x2715;</button></h3>
-  <div class="pmsg" role="alert"></div>
-  <div class="pbody msn-sheet">
-    <div class="cue-status" id="cue_status">--</div>
-    <div class="cue-list" id="cue_tracks"></div>
-    <div class="mc-card"><div class="mc-h">SEEK <span class="mc-saved" id="seek_saved">saved as default</span></div><ol class="mc-steps" id="seek_steps"></ol>
-      <div id="seek_params" style="margin-top:10px"></div></div>
-    <details class="fence-points"><summary>ASTERIX input (UDP)</summary>
-      <div class="mc-p"><span>UDP port</span><span class="in"><input id="cue_port" type="number" min="1" max="65535" inputmode="numeric"></span></div>
-      <div class="mc-p"><span>Multicast group (empty: unicast)</span><span class="in"><input id="cue_mcast" type="text" spellcheck="false" placeholder="239.1.1.1"></span></div>
-      <div class="mc-p"><span>Interface IP (multicast)</span><span class="in"><input id="cue_iface" type="text" spellcheck="false" placeholder="0.0.0.0"></span></div>
-      <button class="fbtn" id="cue_apply">Apply</button></details>
-    <p class="test-help">The cue comes over the RFD radio (asterix062_bridge.py --rfd-dev on the laptop sends the followed track as $RFD lines) or as CAT062 over UDP. SEEK climbs and turns to it, follows it in GUIDED at the speed above with the nose on it and stops short of it. A new target on the feed asks to switch. When the camera holds the target it asks ENGAGE? YES = ALT_HOLD and the AI takes over, NO = hold position and wait for another target. On the ground, a dismissed target stays as a yellow bubble on the video — tap it to re-ask. ABORT or the geofence: RTL. The pilot's mode switch takes over at any time.</p>
-  </div>
 </div></div>
 <div class="sheet sub msn-sheet" id="sh_missions">
   <h3><span>MISSIONS<small>SEEKER TESTS · ONE TAP EACH</small></span><button data-close aria-label="close">&#x2715;</button></h3>
@@ -1184,23 +655,8 @@
   <h3><span>MESSAGES<small>FROM THE JETSON</small></span><button data-close aria-label="close">&#x2715;</button></h3>
   <div class="body" id="logbody"><div class="log" id="log"></div></div>
 </div>
-<div class="ask" id="modechange" role="dialog" aria-modal="true" aria-labelledby="mode_title"><div>
-  <div class="q" id="mode_title">CAMERA ANGLE</div>
-  <div class="deg" id="mode_degrees">90°</div>
-  <div class="sub">Move camera before confirming.</div>
-  <div class="sub" id="mode_note" role="status"></div>
-  <button class="yes" id="mode_confirm">Confirm</button>
-  <button class="no" id="mode_cancel">Cancel</button>
-</div></div>
-<div class="ask" id="ask"><div>
-  <div class="q">LOCK AT</div>
-  <div class="deg" id="ask_deg">---°</div>
-  <div class="sub" id="ask_sub"></div>
-  <button class="yes" id="ask_yes">YES, LOCK</button>
-  <button class="no" id="ask_no">NO</button>
-</div></div>
 <div class="cover" id="cover"><b>CONNECTION LOST</b>
-  <p>Wi-Fi loss: Seeker / Wasp continues within its flight limits. Use the transmitter mode switch to take control. Held movement buttons expire after 0.3 s.</p></div>
+  <p>Wi-Fi loss: a running mission carries on within its limits (geofence, altitude, battery). Use the transmitter mode switch to take control.</p></div>
 
 <script>
 (function () {
@@ -1208,122 +664,46 @@
   var $ = function (id) { return document.getElementById(id); };
   function T(id, s) { $(id).textContent = s; }
   function S(id, s, cls) { T(id, s); $(id).className = "v" + (cls ? " " + cls : ""); }
-  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
   function rid() { return Math.random().toString(36).slice(2, 10); }
 
   var C = rid();
   var VIEW = false;
-  var MODE_READY = false, UI_MODE = null, choosing = false, pendingMode = null;
 
-  function askMode(mode) {
-    if (!LAST || LAST.armed || choosing || VIEW || LAST.control === "other") return;
-    releaseAll();
-    pendingMode = mode;
-    T("mode_degrees", "90°");      // the camera is fixed at 90 degrees in every mode
-    T("mode_note", "");
-    $("modechange").classList.add("on");
-    document.querySelector(".app").inert = true;
-    $("sh_speed").inert = true;
-    $("mode_confirm").focus();
-  }
-  function closeMode() {
-    if (choosing) return;
-    pendingMode = null;
-    $("modechange").classList.remove("on");
-    document.querySelector(".app").inert = false;
-    $("sh_speed").inert = false;
-    var button = document.querySelector('[data-flightmode="' + UI_MODE + '"]');
-    if (button) button.focus();
-  }
-  document.querySelectorAll("[data-flightmode]").forEach(function (b) {
-    b.onclick = function () {
-      var mode = b.getAttribute("data-flightmode"), m = (LAST && LAST.mission) || {};
-      if (mode === UI_MODE && Number(m.camera_mount_deg) === 90
-          && (mode !== "wasp" || m.wasp_camera_confirmed)) return;
-      askMode(mode);
-    };
-  });
-  $("mountstatus").onclick = function () { askMode(UI_MODE); };
-  $("mount_flash").onclick = function () { askMode("wasp"); };
-  $("mode_cancel").onclick = closeMode;
-  document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && pendingMode) closeMode();
-  });
-  $("mode_confirm").onclick = function () {
-    if (!pendingMode || choosing || !LAST || LAST.armed) return;
-    var mode = pendingMode;
-    choosing = true;
-    paint(LAST);
-    cmd("flightmode=" + mode).then(function (j) {
-      if (!j || j.refused) return j;
-      return cmd("mount=90");
-    }).then(function (j) {
-      choosing = false;
-      if (!j || j.refused) {
-        T("mode_note", j && j.refused ? j.refused : "Connection lost. Try again.");
-        if (LAST) paint(LAST);
-        return;
-      }
-      closeMode();
-      if (mode === "normal") openAcc("semi");
-      paint(j);
-    });
-  };
-
-  var HFOV = 62.2, VFOV = 48.8, TILT = 90, CAMAR = 4 / 3;
-  var LEVELS = ["SLOW", "MEDIUM", "FAST"];
-  var LAST = null, lastOk = 0, consoleSeq = 0, HDG = null, LOCKHDG = null;
-  var VAL = null;
-  var controlsQuery = window.matchMedia("(min-width:700px)");
-  var waspLayoutQuery = window.matchMedia("(min-width:700px), (min-width:560px) and (orientation:landscape)");
-  function placeControls() {
-    var ctl = document.querySelector(".ctl"), wasp = LAST && LAST.mission && LAST.mission.wasp_enabled;
-    var into = controlsQuery.matches && !wasp ? $("vbox") : document.querySelector(".app");
-    if (ctl.parentNode !== into) into.appendChild(ctl);
+  var HFOV = 62.2, VFOV = 48.8, CAMAR = 4 / 3;
+  var LAST = null, lastOk = 0, consoleSeq = 0;
+  // Wide or sideways: the status tiles move up into the header.
+  var sideQuery = window.matchMedia("(min-width:700px), (min-width:560px) and (orientation:landscape)");
+  function placeTiles() {
     var video = document.querySelector(".vidwrap"), app = document.querySelector(".app");
     var tiles = document.querySelector(".tiles"), top = document.querySelector(".top");
-    // WASP and Seeker share the layout: tiles in the header on a wide screen.
-    if (waspLayoutQuery.matches) {
+    if (sideQuery.matches) {
       if (tiles.parentNode !== top) top.insertBefore(tiles, top.querySelector(".topr"));
     } else if (tiles.parentNode !== app) {
       app.insertBefore(tiles, video);
     }
-    placeSections(true);
-  }
-  // WASP and Seeker keep their settings in the popups behind the tool buttons.
-  var SECTIONS = [["detection_params", "pop_det"], ["flight_params", "pop_flight"], ["test_mode_params", "pop_test"]];
-  function placeSections(wasp) {
-    var sheet = $("sh_speed").querySelector(".body");
-    SECTIONS.forEach(function (x) {
-      var el = $(x[0]), into = wasp ? $(x[1]).querySelector(".pbody") : sheet;
-      if (el.parentNode !== into) into.appendChild(el);
-    });
   }
   function openPop(id) {
-    releaseAll();
     document.querySelectorAll(".pop.open").forEach(function (p) { p.classList.remove("open"); });
     $(id).classList.add("open");
     if (id === "pop_fence") fenceOpened();
-    if (LAST && LAST.mission) syncAlign(LAST.mission);
   }
   function closePops() {
-    if (typeof SK !== "undefined") SK.pick = false;
     document.querySelectorAll(".pop.open").forEach(function (p) { p.classList.remove("open"); });
-    if (LAST && LAST.mission) syncAlign(LAST.mission);
   }
   document.querySelectorAll("[data-pop]").forEach(function (b) {
-    b.onclick = function () { openPop(b.getAttribute("data-pop")); };
+    b.onclick = function () {
+      var sheet = b.closest(".sheet");
+      if (sheet) sheet.classList.remove("open");
+      openPop(b.getAttribute("data-pop"));
+    };
   });
   document.querySelectorAll("[data-popclose]").forEach(function (b) { b.onclick = closePops; });
   document.querySelectorAll(".pop").forEach(function (p) {
     p.addEventListener("pointerdown", function (e) { if (e.target === p) closePops(); });
   });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closePops(); });
-  placeControls();
-  if (controlsQuery.addEventListener) controlsQuery.addEventListener("change", placeControls); else controlsQuery.addListener(placeControls);
-  if (waspLayoutQuery.addEventListener) waspLayoutQuery.addEventListener("change", placeControls); else waspLayoutQuery.addListener(placeControls);
-  var SEL = null;
-  var CANLOCK = false;
+  placeTiles();
+  if (sideQuery.addEventListener) sideQuery.addEventListener("change", placeTiles); else sideQuery.addListener(placeTiles);
 
   var polling = false;
   function poll() {
@@ -1337,7 +717,6 @@
       .catch(function () {}).then(function () { clearTimeout(to); polling = false; });
   }
   function cmd(q, quiet) {
-    if (!MODE_READY && q.indexOf("flightmode=") !== 0 && q.indexOf("abort=") !== 0 && q.indexOf("safedown=") !== 0) return Promise.resolve(null);
     return fetch("/cmd?c=" + C + "&" + q, {cache: "no-store"})
       .then(function (r) {
         if (r.status === 409) { if (!quiet) note("another phone has control", true); return null; }
@@ -1361,47 +740,6 @@
     noteT = setTimeout(function () { $("toast").classList.remove("on"); NOTE = null; }, 4000);
   }
 
-  var holds = {};
-  function holdButton(el) {
-    var kind = el.getAttribute("data-hold"), tap = el.getAttribute("data-tap");
-    var st = null;
-    function send() {
-      if (!st || st.inflight >= 3) return;
-      st.inflight++;
-      var s = st; cmd("hold=" + kind + ":" + s.session, true).then(function (j) {
-        s.inflight--;
-        if (j && j.refused && !s.warned) { s.warned = true; note("✗ " + j.refused, true); }
-        if (st === s) {
-          el.classList.toggle("tx", !!(j && !j.refused));
-          el.classList.toggle("refused", !!(j && j.refused));
-        }
-      });
-    }
-    function start() { if (!st) return; st.live = true; send(); st.timer = setInterval(send, 100); }
-    function end(ev) {
-      if (!st) return;
-      var s = st; st = null; el.classList.remove("held", "tx", "refused");
-      clearTimeout(s.delay); clearInterval(s.timer);
-      if (s.live) cmd("release=" + s.session, true);
-      else if (tap && ev !== "lost") cmd("step=" + tap);
-    }
-    el.addEventListener("pointerdown", function (e) {
-      if (el.disabled) return;
-      e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch (x) {}
-      st = {session: rid(), live: false, inflight: 0};
-      el.classList.add("held");
-      if (tap) st.delay = setTimeout(start, 250); else start();
-    });
-    ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (n) {
-      el.addEventListener(n, function () { end(n === "pointerup" ? "up" : "lost"); });
-    });
-    holds[kind] = end;
-  }
-  ["b_up", "b_dn", "b_yl", "b_yr"].forEach(function (id) { holdButton($(id)); });
-  function releaseAll() { for (var k in holds) holds[k]("lost"); }
-  document.addEventListener("visibilitychange", function () { if (document.hidden) releaseAll(); });
-  window.addEventListener("blur", releaseAll);
-  window.addEventListener("pagehide", releaseAll);
   document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
   // No zoom on the phone: double tap, double click or pinch (iOS ignores the viewport's user-scalable).
   var lastTouch = 0;
@@ -1416,255 +754,18 @@
   });
   document.addEventListener("touchmove", function (e) { if (e.touches.length > 1 && !e.target.closest("#fmapc")) e.preventDefault(); }, {passive: false});
 
-  $("b_eng").addEventListener("pointerdown", function (e) {
-    var el = $("b_eng");
-    if (el.disabled) return;
-    e.preventDefault();
-    var fill = $("engfill"); fill.style.opacity = ".6";
-    setTimeout(function () { fill.style.opacity = "0"; }, 180);
-    var m = LAST && LAST.mission || {};
-    var autoStart = !m.wasp_enabled && m.auto_enabled && ["HOVER", "CLIMB", "DESCEND", "SCOUT"].indexOf(m.phase) >= 0;
-    cmd(autoStart ? "auto=on" : "engage=1");
-  });
-  $("b_safedown").addEventListener("pointerdown", function (e) {
-    if (this.disabled) return;
-    e.preventDefault(); cmd("safedown=1");
-  });
-  $("b_arm").addEventListener("pointerdown", function (e) {
-    var el = $("b_arm"), action = el.getAttribute("data-action");
-    if (el.disabled || !action) return;
-    e.preventDefault();
-    cmd(action === "launch" ? "engage=1" : "arm=1");
-  });
-
-  $("b_lock").addEventListener("pointerdown", function (e) {
-    var el = $("b_lock");
-    if (el.disabled) return;
-    e.preventDefault();
-    var on = !(LAST && LAST.mission && LAST.mission.locked);
-    cmd("lock=" + (on ? "on" : "off"));
-  });
-
-  var dial = $("dial"), drag = null;
-  dial.addEventListener("pointerdown", function (e) {
-    if (!CANLOCK || $("ask").classList.contains("on")) return;
-    e.preventDefault(); try { dial.setPointerCapture(e.pointerId); } catch (x) {}
-    var from = HDG !== null ? HDG : (LOCKHDG !== null ? LOCKHDG : 0);
-    drag = {x: e.clientX, t: performance.now(), v: wrap(Math.round(from)), acc: 0, moved: false};
-    SEL = drag.v; dial.classList.add("drag");
-  });
-  dial.addEventListener("pointermove", function (e) {
-    if (!drag) return;
-    var now = performance.now(), dy = drag.x - e.clientX, dt = Math.max(1, now - drag.t);
-    var speed = Math.abs(dy) / dt;
-    drag.acc += dy / 4 * Math.min(4, 1 + speed * 1.5);
-    drag.x = e.clientX; drag.t = now;
-    var whole = drag.acc < 0 ? Math.ceil(drag.acc) : Math.floor(drag.acc);
-    if (whole !== 0) { drag.acc -= whole; drag.v = wrap(drag.v + whole); drag.moved = true; SEL = drag.v; }
-  });
-  function dialEnd(ask) {
-    if (!drag) return;
-    var d = drag; drag = null; dial.classList.remove("drag");
-    if (ask && d.moved && CANLOCK) openAsk(d.v); else SEL = null;
-  }
-  dial.addEventListener("pointerup", function () { dialEnd(true); });
-  dial.addEventListener("pointercancel", function () { dialEnd(false); });
-  dial.addEventListener("lostpointercapture", function () { dialEnd(true); });
-  function openAsk(deg) {
-    SEL = deg;
-    T("ask_deg", ("00" + deg).slice(-3) + "°");
-    var sub = "";
-    if (HDG !== null) {
-      var d = Math.round(adiff(deg, HDG));
-      sub = "Now " + ("00" + Math.round(wrap(HDG)) % 360).slice(-3) + "° · turns " + (d > 0 ? "⟳ +" : d < 0 ? "⟲ " : "") + d + "° slowly, then stays there.";
-    }
-    T("ask_sub", sub);
-    $("ask").classList.add("on");
-  }
-  function closeAsk() { $("ask").classList.remove("on"); SEL = null; }
-  $("ask_yes").addEventListener("click", function () {
-    var deg = SEL; closeAsk();
-    if (deg !== null) cmd("lock=" + deg);
-  });
-  $("ask_no").addEventListener("click", closeAsk);
-
-  // Camera alignment helper: a live view with the drone's nose as Wasp guidance reads it.
-  // Its stream runs only while the Advanced settings are open.
-  var BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACw=", alignLive = false, alignRoll = null;
-  var NOSE_SIDE = {0: "bottom", 90: "right", 180: "top", 270: "left"};
-  function syncAlign(m) {
-    var live = ($("sh_speed").classList.contains("open") || $("pop_flight").classList.contains("open"))
-      && $("wasp_advanced").open && !!m.wasp_enabled;
-    if (live !== alignLive) {
-      alignLive = live;
-      $("align_img").src = live ? "/stream.mjpg?view=align" : BLANK;
-      if (live) alignRoll = null;
-    }
-    var roll = Number((m.wasp_params || {}).camera_roll) || 0;
-    if (roll === alignRoll) return;
-    var first = alignRoll === null, a = roll * Math.PI / 180, view = $("align_view");
-    alignRoll = roll;
-    // camera_ray in wasp.py: the image direction (sin a, cos a) is the drone's nose.
-    $("align_arrow").style.transform = "translate(-50%,-50%) rotate(" + (180 - roll) + "deg)";
-    $("align_nose").style.left = (50 + 38 * Math.sin(a)) + "%";
-    $("align_nose").style.top = (50 + 38 * Math.cos(a)) + "%";
-    $("align_help").textContent = "Nose is at the " + (NOSE_SIDE[roll] || roll + "°") + " of the picture. "
-      + "Wave a hand above the drone's nose: it must appear on the NOSE side.";
-    if (!first || live) {
-      view.classList.remove("flash"); void view.offsetWidth; view.classList.add("flash");
-    }
-  }
-  $("align_view").addEventListener("animationend", function () { $("align_view").classList.remove("flash"); });
-  $("wasp_advanced").addEventListener("toggle", function () { if (LAST && LAST.mission) syncAlign(LAST.mission); });
-
   function openSheet(id) {
-    releaseAll();
     $(id).classList.add("open");
     if (id === "sh_log") { var B = $("logbody"); B.scrollTop = B.scrollHeight; }
   }
   $("t_menu").onclick = function () { openSheet("sh_menu"); };
-  document.querySelectorAll("[data-open]").forEach(function (b) {
-    b.onclick = function () { openSheet(b.getAttribute("data-open")); };
-  });
 
-  var AUTO_UI = [
-    {sec: "CLIMB"},
-    {k: "height", t: "HEIGHT", h: "climbs straight up to this, then holds and watches", c: [5, 10, 15, 20], d: 15, f: function (v) { return v + " m"; }},
-    {k: "climb", t: "CLIMB SPEED", h: "how fast it goes up", c: [2, 3, 5], d: 3, f: function (v) { return v + " m/s"; }},
-    {sec: "ALIGN"},
-    {k: "turn", t: "TURN SPEED", h: "the fastest it turns to centre the drone", c: [20, 30, 45], d: 30, f: function (v) { return v + "°/s"; }},
-    {k: "adjust", t: "Height adjustment", h: "the fastest it climbs to put the drone on the aim line", c: [3, 5, 8], d: 5, f: function (v) { return v + " m/s"; }},
-    {k: "window", t: "Aim window", h: "how close to the aim mark counts as lined up", c: [3, 5, 8], d: 5, f: function (v) { return "±" + v + "°"; }},
-    {k: "ready", t: "Aim hold", h: "lined up this long, then it goes", c: [0.25, 0.5, 1], d: 0.25, f: function (v) { return v + " s"; }},
-    {k: "giveup", t: "Align timeout", h: "not lined up by then, but near the nose: it goes", c: [1, 2, 3, 5], d: 2, f: function (v) { return v + " s"; }},
-    {k: "closing", t: "Closing threshold", h: "a drone this close in time goes at once, lined up or not", c: [0, 2, 3, 4], d: 3, f: function (v) { return v ? "< " + v + " s" : "OFF"; }},
-    {k: "floor", t: "Minimum height", h: "lining up never descends below this", c: [2, 3, 5], d: 3, f: function (v) { return v + " m"; }},
-    {sec: "RUN"},
-    {k: "line", t: "Forward lean", h: "nose-down lean of the straight line · more = faster", c: [0, 20, 30, 40], d: 30, f: function (v) { return v ? v + "°" : "= PUSH"; }},
-    {k: "ai", t: "AI SPEED", h: "the AI level the run hands over to · MAX ≈ 21 m/s, the fastest", c: ["SAME", "MEDIUM", "FAST", "MAX"], d: "MAX", f: function (v) { return v === "SAME" ? "= AI" : v; }},
-    {k: "steer", t: "Steering delay", h: "the AI's first steering, after the straight line starts", c: [0, 0.3, 0.6], d: 0.6, f: function (v) { return v + " s"; }}
-  ];
-  (function buildAuto() {
-    var box = $("autoparams"), card = null;
-    AUTO_UI.forEach(function (p) {
-      if (p.sec) {
-        card = document.createElement("div"); card.className = "pcard";
-        var h = document.createElement("div"); h.className = "sec"; h.textContent = p.sec;
-        card.appendChild(h); box.appendChild(card); return;
-      }
-      var g = document.createElement("div"); g.className = "grp";
-      g.innerHTML = '<div class="gh"><div class="lbl"></div><button class="unsaved" title="Save default">↧</button></div><div class="seg"></div>';
-      g.querySelector(".lbl").textContent = p.t;
-      g.querySelector(".unsaved").setAttribute("aria-label", "Save " + p.t.toLowerCase() + " default");
-      g.querySelector(".unsaved").setAttribute("data-save", "auto:" + p.k);
-      p.c.forEach(function (v) {
-        var b = document.createElement("button");
-        b.setAttribute("data-ap", p.k); b.setAttribute("data-av", String(v));
-        b.textContent = p.f(v);
-        b.onclick = function () { setThen("autop=" + p.k + ":" + v, "auto:" + p.k, v); };
-        g.querySelector(".seg").appendChild(b);
-      });
-      card.appendChild(g);
-    });
-  })();
-  $("autoreset").onclick = function () { setThen("autoreset=1", "auto:*", null); };
-
-  function openAcc(t) {
-    if (t !== "auto") t = "semi";
-    document.querySelectorAll("[data-acc]").forEach(function (b) {
-      var k = b.getAttribute("data-acc"), on = k === t;
-      b.setAttribute("aria-expanded", String(on));
-      $("pp_" + k).classList.toggle("on", on);
-    });
-    try { localStorage.setItem("wasp_pacc", t); } catch (e) {}
-  }
-  document.querySelectorAll("[data-acc]").forEach(function (b) {
-    b.onclick = function () {
-      var k = b.getAttribute("data-acc");
-      openAcc(k);
-    };
-  });
-  try { var _pa = localStorage.getItem("wasp_pacc"); if (_pa === "semi" || _pa === "auto") openAcc(_pa); } catch (e) {}
-
-  function setThen(q) { return cmd(q); }
   document.querySelectorAll("[data-save]").forEach(function (b) {
     b.onclick = function () { cmd("def=" + b.getAttribute("data-save")); };
   });
 
   document.querySelectorAll("[data-close]").forEach(function (b) {
     b.onclick = function () { b.closest(".sheet").classList.remove("open"); };
-  });
-  document.querySelectorAll(".seg[data-g]").forEach(function (seg) {
-    var g = seg.getAttribute("data-g");
-    (g === "ai" ? LEVELS.concat(["MAX"]) : LEVELS).forEach(function (lv) {
-      var b = document.createElement("button"); b.setAttribute("data-lv", lv);
-      b.innerHTML = lv + "<i>&nbsp;</i>";
-      b.onclick = function () { setThen("lvl=" + g + ":" + lv, "lvl:" + g, lv); };
-      seg.appendChild(b);
-    });
-  });
-  document.querySelectorAll("[data-autoen]").forEach(function (b) {
-    b.onclick = function () { cmd("autoen=" + b.getAttribute("data-autoen")); };
-  });
-  ["waspen", "mount"].forEach(function (key) {
-    document.querySelectorAll("[data-" + key + "]").forEach(function (b) {
-      b.onclick = function () { cmd(key + "=" + b.getAttribute("data-" + key)); };
-    });
-  });
-  document.querySelectorAll("[data-wp]").forEach(function (seg) {
-    var labels = seg.getAttribute("data-labels").split(",");
-    seg.getAttribute("data-values").split(",").forEach(function (value, i) {
-      var b = document.createElement("button"); b.textContent = labels[i]; b.setAttribute("data-wv", value);
-      b.onclick = function () { cmd("waspp=" + seg.getAttribute("data-wp") + ":" + value); };
-      seg.appendChild(b);
-    });
-  });
-  document.querySelectorAll("[data-wasp-profile]").forEach(function (b) {
-    b.onclick = function () { cmd("waspp=profile:" + b.getAttribute("data-wasp-profile")); };
-  });
-  var matrixProfiles = ["smooth", "standard", "responsive", "extra", "dynamic"];
-  var matrixSettings = [
-    {key:"straight", label:"Straight (s)"}, {key:"blend", label:"Blend (s)"},
-    {key:"rate", label:"Rate (°/s)"}, {key:"gain", label:"Gain"},
-    {key:"lead", label:"Lead (ms)"}, {key:"camera_roll", label:"Alignment (°)"}
-  ];
-  matrixSettings.forEach(function (setting) {
-    var row = document.createElement("tr"), label = document.createElement("th");
-    label.scope = "row"; label.textContent = setting.label; row.appendChild(label);
-    matrixProfiles.forEach(function (profile) {
-      var cell = document.createElement("td");
-      cell.setAttribute("data-profile-col", profile); cell.setAttribute("data-profile-setting", setting.key);
-      cell.textContent = "—"; row.appendChild(cell);
-    });
-    $("wasp_profile_matrix").querySelector("tbody").appendChild(row);
-  });
-  document.querySelectorAll("[data-testmode]").forEach(function (b) {
-    b.onclick = function () {
-      var on = b.getAttribute("data-testmode") === "on";
-      cmd("testmode=" + (on ? "on" : "off")).then(function (j) {
-        if (on && j && !j.refused && j.mission && j.mission.test_mode) {
-          document.querySelectorAll(".sheet.open").forEach(function (sheet) { sheet.classList.remove("open"); });
-          closePops();
-        }
-      });
-    };
-  });
-  $("vbox").addEventListener("pointerdown", function (e) {
-    var m = LAST && LAST.mission;
-    if (e.target.closest("#mount_flash")) return;
-    if (!m || !m.wasp_enabled || !m.test_mode || !m.wasp_params_editable || VIEW || LAST.control === "other") return;
-    e.preventDefault();
-    var r = $("v").getBoundingClientRect();
-    var x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-    var y = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
-    var g = LAST.preview_geometry;
-    if (g) {
-      var px = x * g.width, py = y * g.height, a = g.inverse;
-      x = (a[0][0]*px + a[0][1]*py + a[0][2]) / g.frame_width;
-      y = (a[1][0]*px + a[1][1]*py + a[1][2]) / g.frame_height;
-      if (x < 0 || x > 1 || y < 0 || y > 1) return;
-    }
-    cmd("testtarget=" + encodeURIComponent(x + ":" + y));
   });
   document.querySelectorAll("[data-sky]").forEach(function (b) {
     b.onclick = function () { cmd("sky=" + b.getAttribute("data-sky")); };
@@ -1673,41 +774,13 @@
     b.onclick = function () { cmd("stabilization=" + b.getAttribute("data-stabilization")); };
   });
   document.querySelectorAll("[data-fol]").forEach(function (b) {
-    b.onclick = function () {
-      var on = b.getAttribute("data-fol") === "on";
-      setThen("follow=" + b.getAttribute("data-fol"), "det:follow", on);
-    };
+    b.onclick = function () { cmd("follow=" + b.getAttribute("data-fol")); };
   });
   document.querySelectorAll("[data-engine]").forEach(function (b) {
-    b.onclick = function () { setThen("engine=" + b.getAttribute("data-engine")); };
+    b.onclick = function () { cmd("engine=" + b.getAttribute("data-engine")); };
   });
   document.querySelectorAll("[data-cam]").forEach(function (b) {
-    b.onclick = function () {
-      var fps = Number(b.getAttribute("data-cam"));
-      setThen("cam=" + fps, "det:cam", fps);
-    };
-  });
-  $("idle_seconds").addEventListener("change", function () {
-    var field = this, value = Number(field.value);
-    if (!field.value || !isFinite(value) || value < 1 || value > 600) {
-      note("Idle: 1–600 s", true); field.value = LAST && LAST.mission ? LAST.mission.idle_s : 10; return;
-    }
-    cmd("idles=" + encodeURIComponent(value));
-  });
-  $("idle_seconds").addEventListener("keydown", function (e) {
-    if (e.key === "Enter") { e.preventDefault(); this.blur(); }
-  });
-  $("test_centre_timer").addEventListener("change", function () {
-    var field = this, value = Number(field.value);
-    if (!field.value || !isFinite(value) || value < 0 || value > 60) {
-      note("Centre timer: 0–60 s", true);
-      field.value = LAST && LAST.mission ? LAST.mission.wasp_params.centre_timer : 3;
-      return;
-    }
-    cmd("waspp=centre_timer:" + encodeURIComponent(value));
-  });
-  $("test_centre_timer").addEventListener("keydown", function (e) {
-    if (e.key === "Enter") { e.preventDefault(); this.blur(); }
+    b.onclick = function () { cmd("cam=" + Number(b.getAttribute("data-cam"))); };
   });
 
   function fmt(x, d) { return (x === null || x === undefined) ? "--" : Number(x).toFixed(d); }
@@ -1721,48 +794,11 @@
       if (Math.abs(car - 4 / 3) < 1e-3) document.documentElement.style.removeProperty("--ar");
       else document.documentElement.style.setProperty("--ar", car.toFixed(4));
     }
-    var m = j.mission || {}, ph = m.phase || "PILOT";
-    var wasp = !!m.wasp_enabled;
-    var currentMode = wasp ? "wasp" : "normal";
-    document.body.setAttribute("data-flight-mode", currentMode);
-    placeControls();
-    var normalPad = $("normal_pad"), belt = document.querySelector(".belt");
-    if (UI_MODE && UI_MODE !== currentMode) closePops();
-    if (normalPad) normalPad.style.display = wasp ? "none" : "grid";
-    if (belt) belt.style.display = wasp ? "none" : "";
-    $("tape").hidden = wasp;
-    $("b_lock").style.display = wasp ? "none" : "";
-    var testMode = wasp && !!m.test_mode;
-    $("test_prompt").hidden = !testMode || !!m.test_target;
-    $("test_target").hidden = !testMode || !m.test_target;
-    $("vbox").classList.toggle("test-picking", testMode && !!m.wasp_params_editable);
-    if (m.test_target) {
-      $("test_target").style.left = Number(m.test_target.x) * 100 + "%";
-      $("test_target").style.top = Number(m.test_target.y) * 100 + "%";
-    }
-    MODE_READY = true; UI_MODE = currentMode;
-    document.querySelectorAll("[data-flightmode]").forEach(function (b) {
-      var on = b.getAttribute("data-flightmode") === currentMode;
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-pressed", String(on));
-      b.querySelector("i").textContent = on ? "ON" : "OFF";
-      b.disabled = choosing || !!j.armed || j.control === "other";
-    });
-    $("mode_confirm").disabled = choosing || !!j.armed || j.control === "other";
-    $("mode_cancel").disabled = choosing;
-    if (pendingMode && j.armed) T("mode_note", "Disarm to change mode.");
-    T("flight_mode_tag", wasp ? "WASP" : "SEEKER");
-    document.querySelectorAll("[data-only]").forEach(function (el) { el.hidden = el.getAttribute("data-only") !== currentMode; });
-    $("b_safedown").disabled = VIEW;
-    var ctl = j.control || "free";
-    var locked = !!m.locked;
-    LOCKHDG = locked && m.lock_hdg !== null && m.lock_hdg !== undefined ? Number(m.lock_hdg) : null;
-    document.body.setAttribute("data-phase", locked && ph === "HOVER" ? "LOCKED" : ph);
-    T("alt", m.height_m === null || m.height_m === undefined ? "-- m" : fmt(m.height_m, 1) + " m");
-    T("vs", m.climb_mps === null || m.climb_mps === undefined ? "height ?"
-        : (m.climb_mps >= 0 ? "↑ " : "↓ ") + fmt(Math.abs(m.climb_mps), 1) + " m/s");
+    var m = j.mission || {}, ph = m.phase || "PILOT", ctl = j.control || "free";
+    var sk = m.seeker || {}, run = sk.run || null, busy = VIEW || ctl === "other";
+    document.body.setAttribute("data-phase", ph);
 
-    // Battery, top right, in both modes: green / yellow / red, flashing when nearly empty.
+    // Battery, top right: green / yellow / red, flashing when nearly empty.
     var bt = m.battery || {}, bp = bt.pct, bv = bt.v, bl = bt.low;
     // Under 6 V there is no flight battery (the FC on USB): the % is only the
     // capacity counter, so say NO BATT instead of a red alarm.
@@ -1785,227 +821,51 @@
     }
     $("batt").title = nob ? "Drone battery: not connected (the FC reads " + fmt(bv, 1) + " V)" : "Drone battery from the FC" + (bv ? ": " + fmt(bv, 2) + " V" : "") + (bp !== null && bp !== undefined ? ", " + bp + " %" : "")
       + (bl ? " (FC low " + fmt(bl, 1) + " V)" : "");
-    var arm = !!j.armed;
-    S("c_arm", arm ? "ARMED" : "DISARMED", arm ? "on" : "");
-    var wantModes = wasp && ph === "SAFEDOWN" ? ["ALT_HOLD", "RTL", "LAND"] : [wasp && ph !== "IDLE" ? "ACRO" : "ALT_HOLD"];
-    S("c_mode", j.linked ? (j.fc_mode || "?") : "NO FC", !j.linked ? "bad" : wantModes.indexOf(j.fc_mode) >= 0 ? "ok" : "warn");
-    S("c_hdg", m.heading_deg === null || m.heading_deg === undefined ? "--°" : fmt(m.heading_deg, 0) + "°", "");
-    var hadHdg = HDG !== null;
-    HDG = (m.heading_deg === null || m.heading_deg === undefined) ? null : Number(m.heading_deg);
-    if (!hadHdg && HDG !== null && typeof renderTape === "function") { renderTape(performance.now()); renderDial(); }
-    var vb = m.vibe;
-    if (vb) {
-      var vmax = Math.max(vb.x, vb.y, vb.z);
-      S("c_vib", fmt(vmax, 0) + (vb.clip ? " · CLIP " + vb.clip : ""), vb.clip || vmax >= 60 ? "bad" : vmax >= 30 ? "warn" : "ok");
-    } else S("c_vib", "--", "");
-    var conf = m.det_conf, fresh = m.det_age_s !== null && m.det_age_s !== undefined && m.det_age_s < 0.5;
-    S("c_det", fresh ? "YES · " + fmt(conf, 2) : "NO", fresh ? (conf >= (m.min_conf || 0.2) ? "ok" : "warn") : "");
-    var trt = testMode || j.detector === "TensorRT", fps_ = j.fps || 0;
-    T("c_ai_k", testMode ? "Test target" : (j.detector || "Detector") + (j.engine ? " " + j.engine : "") + (j.lat_ms ? " · " + j.lat_ms + " ms" : ""));
-    S("c_ai", j.cam_busy ? "camera…" : fmt(fps_, 0) + " fps" + (wasp ? "" : Number(j.cam_fps) === 60 ? " · cam 60" : Number(j.cam_fps) === 21 ? " · cam 8 MP" : ""),
-      !trt ? "bad" : fps_ >= 20 ? "ok" : "warn");
-    $("idle_seconds").disabled = arm || VIEW || ctl === "other";
-    if (document.activeElement !== $("idle_seconds") && m.idle_s !== undefined) $("idle_seconds").value = m.idle_s;
-    var waspEditable = m.wasp_params_editable !== undefined ? m.wasp_params_editable : !arm || ph === "WASP_READY";
-    var waspSettingsLocked = !waspEditable || VIEW || ctl === "other";
-    $("test_centre_timer").disabled = waspSettingsLocked;
-    if (document.activeElement !== $("test_centre_timer") && m.wasp_params) $("test_centre_timer").value = m.wasp_params.centre_timer;
-    document.querySelectorAll("[data-testmode]").forEach(function (b) {
-      var on = (b.getAttribute("data-testmode") === "on") === testMode;
-      b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
-      b.disabled = waspSettingsLocked;
-    });
+    // FC mode: anything the pilot flies is fine; a mission flies GUIDED and comes home in RTL / LAND.
+    S("c_mode", j.linked ? (j.fc_mode || "?") : "NO FC", !j.linked ? "bad"
+      : !run || ["GUIDED", "RTL", "LAND", "BRAKE"].indexOf(j.fc_mode) >= 0 ? "ok" : "warn");
+    var fps_ = j.fps || 0;
+    T("c_ai_k", (j.detector || "Detector") + (j.engine ? " " + j.engine : "") + (j.lat_ms ? " · " + j.lat_ms + " ms" : ""));
+    S("c_ai", j.cam_busy ? "camera…" : fmt(fps_, 0) + " fps" + (Number(j.cam_fps) === 60 ? " · cam 60" : Number(j.cam_fps) === 21 ? " · cam 8 MP" : ""),
+      j.detector !== "TensorRT" ? "bad" : fps_ >= 20 ? "ok" : "warn");
+    T("menu_cam", "Camera angle " + (m.camera_mount_deg !== null && m.camera_mount_deg !== undefined ? m.camera_mount_deg : 90) + "° · fixed");
 
-    var manual = ["HOVER", "CLIMB", "DESCEND", "SCOUT"].indexOf(ph) >= 0 && !VIEW && ctl !== "other";
-    ["b_up", "b_dn", "b_yl", "b_yr"].forEach(function (id) { $(id).disabled = !manual; });
-    if ((ph === "AUTO_CLIMB" || ph === "AUTO_HOLD") && !VIEW && ctl !== "other") {
-      $("b_yl").disabled = false; $("b_yr").disabled = false;
-    }
-    var eng = $("b_eng"), done = !!m.engaged || !!m.ai_steering || ph === "WASP_FLIGHT" || ph === "WASP_DONE" || ph === "IDLE" || ph === "IDLE_FAILED"
-      || ph === "SAFEDOWN" || ph === "SAFEDOWN_FAILED";
-    eng.className = "rbtn eng" + (done ? " go" : ph === "PUSH" ? " push" : "");
-    var AUTOPH = ["AUTO_CLIMB", "AUTO_HOLD", "AUTO_ALIGN"], inAuto = AUTOPH.indexOf(ph) >= 0;
-    var autoRun = !!m.auto_run && ["PUSH", "AI", "STOP"].indexOf(ph) >= 0;
-    var autoMode = !wasp && (!!m.auto_enabled || inAuto || !!m.auto_run);
-    eng.disabled = done || !((ph === "HOVER" || ph === "SCOUT" || inAuto || (autoMode && manual)) && !VIEW && ctl !== "other");
-    $("engtxt").innerHTML = !done ? (ph === "PUSH" ? "PUSH" : autoMode ? "AUTO ENGAGE" : "ENGAGE")
-      : (ph === "AI" || ph === "PUSH") ? "AI ✓" : "DONE ✓";
-    if (wasp) {
-      eng.disabled = ph !== "WASP_READY" || !m.wasp_camera_confirmed || m.wasp_attitude_fresh === false
-        || !!m.wasp_setup_why || !!m.gate_why || VIEW || ctl === "other" || (testMode && !m.test_target);
-      if (m.wasp_progress && m.wasp_progress.stage === "COUNTDOWN") {
-        var countdown = Math.max(1, Math.ceil(Number(m.wasp_progress.launch_countdown_s || 0)));
-        eng.disabled = true; eng.classList.add("countdown");
-        $("engtxt").innerHTML = "LAUNCH WASP<strong>" + countdown + "</strong>";
-      } else {
-        $("engtxt").textContent = ph === "WASP_FLIGHT" ? "WASP FLYING" : ph === "WASP_DONE" ? "DONE · DISARM" : "LAUNCH WASP";
-      }
-    }
-    if (wasp) paintWasp(j, m, ph, testMode, ctl);
-    if (ph === "IDLE" || ph === "IDLE_FAILED") { eng.disabled = true; $("engtxt").textContent = ph === "IDLE" ? "IDLE" : "PILOT"; }
-    if (ph === "SAFEDOWN" || ph === "SAFEDOWN_FAILED") { eng.disabled = true; $("engtxt").textContent = ph === "SAFEDOWN" ? "SAFEDOWN" : "PILOT"; }
-    eng.setAttribute("aria-label", wasp ? $("engtxt").textContent : autoMode ? "AUTO ENGAGE" : "ENGAGE");
+    // The detection on the video, and one line on what is going on.
+    var ty = function (e) { return 50 - 50 * Math.tan(e * Math.PI / 180) / Math.tan(VFOV / 2 * Math.PI / 180); };
+    var tx = function (a) { return 50 + 50 * Math.tan(a * Math.PI / 180) / Math.tan(HFOV / 2 * Math.PI / 180); };
+    var az = m.target_az_deg, elv = m.target_el_deg, tg = $("tgt"), bd = $("badge");
+    var seen = !!m.target_fresh && az !== null && az !== undefined && elv !== null && elv !== undefined;
+    tg.style.display = seen ? "block" : "none";
+    if (seen) { tg.style.left = tx(az) + "%"; tg.style.top = ty(elv) + "%"; }
+    var line = run ? run.id + " · " + (run.state === "RUNNING" ? run.steps[run.step_i] || "" : run.state)
+      : ph === "PILOT" && m.gate_why ? m.gate_why : "";
+    bd.style.display = line ? "block" : "none"; bd.className = "badge"; bd.textContent = line;
 
-    CANLOCK = ["HOVER", "CLIMB", "DESCEND", "SCOUT"].indexOf(ph) >= 0 && !VIEW && ctl !== "other";
-    dial.classList.toggle("off", !CANLOCK);
-    if (!CANLOCK) { if (drag) dialEnd(false); if ($("ask").classList.contains("on")) closeAsk(); }
-    var lk = $("b_lock");
-    lk.className = "rbtn lock" + (locked ? " on" : "");
-    lk.disabled = !(["HOVER", "CLIMB", "DESCEND", "SCOUT"].indexOf(ph) >= 0 && !VIEW && ctl !== "other");
-    $("locktxt").innerHTML = locked ? "LOCK<small>" + ("00" + Math.round(Number(m.lock_hdg)) % 360).slice(-3) + "°</small>" : "LOCK";
-
-    TILT = (j.tilt_deg !== undefined && j.tilt_deg !== null) ? j.tilt_deg : TILT;
-    var push = (m.speeds && m.speeds.push) || 20;
-    var aimEl = (wasp || ph === "PUSH" || ph === "AI" || ph === "STOP") ? 0 : -Math.min(push, 20);
-    aimEl = Math.max(aimEl, -Math.round((VFOV / 2 - 4.4) * 1000) / 1000);
-    var ty = function (el) { return 50 - 50 * Math.tan(el * Math.PI / 180) / Math.tan(VFOV / 2 * Math.PI / 180); };
-    var tx = function (az) { return 50 + 50 * Math.tan(az * Math.PI / 180) / Math.tan(HFOV / 2 * Math.PI / 180); };
-    var aim = $("aim"); aim.style.left = "50%"; aim.style.top = ty(aimEl) + "%";
-    var AIM_RY_ = 10 * CAMAR, apex = Math.max(2, ty(aimEl) - AIM_RY_);
-    var dArc = "M0," + apex.toFixed(2) + " L100," + apex.toFixed(2);
-    $("arc_sh").setAttribute("d", dArc); $("arc_fg").setAttribute("d", dArc);
-    $("arc").style.display = wasp ? "none" : "";
-    var az = m.target_az_deg, el = m.target_el_deg, tg = $("tgt"), bd = $("badge");
-    if (m.target_fresh && az !== null && el !== null) {
-      tg.style.display = "block"; tg.style.left = tx(az) + "%"; tg.style.top = ty(el) + "%";
-      var AIM_RX = 10, AIM_RY = 10 * CAMAR, dx_s = tx(az) - 50, dy_s = ty(el) - ty(aimEl);
-      var dy = el - aimEl, good = (dx_s * dx_s) / (AIM_RX * AIM_RX) + (dy_s * dy_s) / (AIM_RY * AIM_RY) <= 1;
-      aim.classList.toggle("good", good); $("arc").classList.toggle("good", good);
-      bd.style.display = "block"; bd.className = "badge" + (good ? " good" : "");
-      bd.textContent = good ? ((ph === "HOVER" || ph === "SCOUT") ? "ON TARGET ✓  ENGAGE" : "TARGET CENTRED ✓") :
-        (Math.abs(dx_s) > AIM_RX * 0.7 ? (az > 0 ? "⟳ right " : "⟲ left ") + fmt(Math.abs(az), 0) + "°  " : "") +
-        (Math.abs(dy_s) > AIM_RY * 0.7 ? (dy > 0 ? "▲ higher " : "▼ lower ") + fmt(Math.abs(dy), 0) + "°" : "");
-    } else {
-      tg.style.display = "none"; aim.classList.remove("good"); $("arc").classList.remove("good");
-      bd.style.display = (ph === "HOVER" || ph === "SCOUT" || ph === "AUTO_CLIMB" || ph === "AUTO_HOLD") ? "block" : "none"; bd.className = "badge";
-      bd.textContent = "no target";
-    }
-    if (!wasp && ph === "PILOT" && m.gate_why) {
-      bd.style.display = "block"; bd.className = "badge"; bd.textContent = m.gate_why;
-    }
-    if (wasp) {
-      bd.style.display = "block";
-      var wp = m.wasp_progress || {};
-      var wpStage = wp.stage === "COUNTDOWN" ? "COUNTDOWN " + Math.max(1, Math.ceil(Number(wp.launch_countdown_s || 0)))
-        : wp.stage === "SEARCH" ? "STRAIGHT" : wp.stage === "STRAIGHT" ? "LAUNCH" : wp.stage === "BLEND" ? "BLENDING" : wp.stage === "GUIDE" ? "GUIDING" : "READY";
-      var flightLabel = "WASP · " + wpStage + " · SAFEDOWN OR SWITCH UP = RETURN";
-      bd.textContent = (m.gate_why === "disarmed" ? "WASP · DISARMED · ARM WHEN READY" : m.gate_why) || (ph === "WASP_DONE" ? "PILOT · DISARM TO RESET" : ph === "WASP_FLIGHT" ? flightLabel : ph === "WASP_READY" && wp.stage === "COUNTDOWN" ? "WASP · " + wpStage : "WASP · READY");
-      if (testMode) bd.textContent = bd.textContent.replace(/^WASP/, "TEST");
-    }
-    if (ph === "SAFEDOWN" || ph === "SAFEDOWN_FAILED") {
-      bd.style.display = "block"; bd.className = "badge";
-      var rc = m.safedown || {};
-      var rcStage = {SWITCHING: "SWITCHING", ARREST: "BRAKING", LEVEL: "LEVELLING", STOP: "SETTLING",
-        RETURN: rc.home_m === null || rc.home_m === undefined ? "RETURNING" : "RETURNING " + rc.home_m + " M",
-        DESCEND: rc.landed ? "TOUCHDOWN" : "LANDING HERE"}[rc.stage] || "LEVELLING";
-      bd.textContent = ph === "SAFEDOWN_FAILED" ? "SAFEDOWN FAILED · THROTTLE MID, SWITCH MIDDLE, FLY IT"
-        : rc.stage === "CATCH" ? "CATCH · BRAKING TO A HOVER"
-        : "SAFEDOWN · " + rcStage + (rc.fallback ? " · " + rc.fallback : "") + " · MIDDLE = YOU FLY";
-    }
-    if (ph === "IDLE" || ph === "IDLE_FAILED") {
-      bd.style.display = "block"; bd.className = "badge";
-      var idle = m.idle || {};
-      bd.textContent = ph === "IDLE_FAILED" ? "IDLE FAILED · PILOT" : wasp && idle.active === false ? "IDLE · LAUNCH CANCELLED" : "IDLE · " + (idle.stage || "LEVEL") + " · XY DRIFT";
-    }
-
-    var lv = m.levels || {}, sp = m.speeds || {};
-    T("padmid", (sp.climb !== undefined ? "↑" + sp.climb + " ↓" + sp.descent + " m/s" : "--") + "\n" +
-      (sp.yaw !== undefined ? "⟳ " + sp.yaw + "°/s" : ""));
-    var val = {vert: function (L) { return {SLOW: "1 / 0.5", MEDIUM: "3 / 1.5", FAST: "8 / 2.5"}[L] + " m/s"; },
-               yaw: function (L) { return {SLOW: "10°/s · 2°", MEDIUM: "20°/s · 5°", FAST: "45°/s · 10°"}[L]; },
-               push: function (L) { return {SLOW: "20°", MEDIUM: "30°", FAST: "40°"}[L]; },
-               ai: function (L) { return {SLOW: "≈11 m/s", MEDIUM: "≈15 m/s", FAST: "≈16 m/s", MAX: "≈21 m/s"}[L]; }};
-    VAL = val;
-    var ap = m.auto_params || {}, flying = inAuto || autoRun;
-    var ad = m.auto_defaults || {}, ld = m.level_defaults || {};
-    document.querySelectorAll("[data-ap]").forEach(function (x) {
-      var k = x.getAttribute("data-ap"), v = x.getAttribute("data-av");
-      x.classList.toggle("on", ap[k] !== undefined && String(ap[k]) === v);
-      x.classList.toggle("isdef", ad[k] !== undefined && String(ad[k]) === v);
-      x.disabled = flying;
-    });
-    $("autoreset").disabled = flying;
+    // Detection settings. The camera and the engine stay as they are while a mission flies.
     document.querySelectorAll("[data-save]").forEach(function (x) {
-      var w = x.getAttribute("data-save").split(":"), off = false;
-      if (w[0] === "auto") off = ad[w[1]] !== undefined && ap[w[1]] !== undefined && String(ad[w[1]]) !== String(ap[w[1]]);
-      else if (w[0] === "lvl") off = ld[w[1]] !== undefined && lv[w[1]] !== undefined && ld[w[1]] !== lv[w[1]];
-      else if (w[1] === "follow") off = j.follower_default !== undefined && !!j.follower_default !== !!j.follower;
-      else if (w[1] === "cam") off = j.cam_default !== undefined && j.cam_fps !== undefined
+      var w = x.getAttribute("data-save").split(":")[1], off = false;
+      if (w === "follow") off = j.follower_default !== undefined && !!j.follower_default !== !!j.follower;
+      else if (w === "cam") off = j.cam_default !== undefined && j.cam_fps !== undefined
         && Number(j.cam_default) !== Number(j.cam_fps);
-      else if (w[1] === "engine") off = j.engine_default != null && j.engine != null
+      else if (w === "engine") off = j.engine_default != null && j.engine != null
         && Number(j.engine_default) !== Number(j.engine);
       x.classList.toggle("on", off);
     });
-    var tag = $("autotag"); tag.textContent = m.auto_enabled ? "ON" : "OFF"; tag.className = "tag" + (m.auto_enabled ? " on" : "");
-    document.querySelectorAll("[data-autoen]").forEach(function (x) {
-      x.classList.toggle("on", m.auto_enabled !== undefined && (x.getAttribute("data-autoen") === "on") === !!m.auto_enabled);
-      x.disabled = wasp && x.getAttribute("data-autoen") === "on";
-    });
-    var setup = m.wasp_setup_why || (m.wasp_attitude_fresh === false ? "Waiting for attitude" : "");
-    if (setup.indexOf("RC_OVERRIDE_TIME") >= 0) setup = "RC timeout must be ≤1 s";
-    T("waspfcstatus", setup); $("waspfcstatus").hidden = !setup;
-    var requiredMount = 90;   // the camera is fixed at 90 degrees in every mode
-    var mountOK = Number(m.camera_mount_deg) === requiredMount && (!wasp || m.wasp_camera_confirmed);
-    T("mountstatus", requiredMount + "°" + (mountOK ? " ✓" : " required"));
-    $("mountstatus").classList.toggle("warn", !mountOK);
-    $("mountstatus").disabled = arm || VIEW || ctl === "other" || choosing;
-    // Wasp refuses to launch until the fixed 90° camera is confirmed: say so on the video.
-    var flashOff = arm || VIEW || ctl === "other" || choosing;
-    $("mount_flash").hidden = !wasp || mountOK;
-    $("mount_flash").disabled = flashOff;
-    T("mount_flash_txt", !flashOff ? "Turn the camera to 90°, then tap here to confirm"
-      : arm ? "Camera not confirmed: disarm to confirm 90°" : "Camera not confirmed at 90°");
-    document.querySelectorAll("[data-waspen]").forEach(function (x) {
-      x.classList.toggle("on", (x.getAttribute("data-waspen") === "on") === wasp);
-      x.disabled = arm || VIEW || ctl === "other" || (x.getAttribute("data-waspen") === "on" && !!m.auto_enabled);
-    });
-    document.querySelectorAll("[data-mount]").forEach(function (x) {
-      x.disabled = arm || VIEW || ctl === "other" || x.getAttribute("data-mount") === "30";
-      x.classList.toggle("on", Number(x.getAttribute("data-mount")) === m.camera_mount_deg && (!wasp || m.wasp_camera_confirmed));
-    });
-    syncAlign(m);
-    var steeringProfile = m.wasp_steering_profile || "custom";
-    var dynamicFixed = {straight: 1, blend: 1, rate: 1, gain: 1, lead: 1};
-    document.querySelectorAll("[data-wp]").forEach(function (seg) {
-      var key = seg.getAttribute("data-wp");
-      seg.querySelectorAll("button").forEach(function (b) {
-        b.disabled = waspSettingsLocked || (steeringProfile === "dynamic" && dynamicFixed[key]);
-        b.classList.toggle("on", (m.wasp_params || {})[key] === Number(b.getAttribute("data-wv")));
-        b.setAttribute("aria-pressed", String(b.classList.contains("on")));
-      });
-    });
-    var dynamicHelp = $("dynamic_help");
-    if (dynamicHelp) dynamicHelp.hidden = steeringProfile !== "dynamic";
-    document.querySelectorAll("[data-wasp-profile]").forEach(function (b) {
-      var on = b.getAttribute("data-wasp-profile") === steeringProfile;
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-pressed", String(on));
-      b.disabled = waspSettingsLocked;
-    });
-    $("wasp_profile_matrix").querySelectorAll("[data-profile-col]").forEach(function (cell) {
-      var profile = cell.getAttribute("data-profile-col"), selected = profile === steeringProfile;
-      cell.classList.toggle("selected", selected);
-      if (cell.tagName === "TH") cell.setAttribute("aria-current", String(selected));
-      var key = cell.getAttribute("data-profile-setting");
-      if (!key) return;
-      var settings = selected ? (m.wasp_params || {}) : (m.wasp_profiles || {})[profile] || {};
-      var value = settings[key];
-      cell.textContent = value === undefined ? "—" : String(Math.round(Number(value) * (key === "lead" ? 1000 : 1) * 100) / 100);
-    });
     document.querySelectorAll("[data-sky]").forEach(function (x) {
       x.classList.toggle("on", j.sky_gate !== undefined && (x.getAttribute("data-sky") === "on") === !!j.sky_gate);
-      x.disabled = VIEW || ctl === "other";
+      x.classList.toggle("isdef", x.getAttribute("data-sky") === "on");
+      x.disabled = busy;
     });
     document.querySelectorAll("[data-fol]").forEach(function (x) {
       x.classList.toggle("on", j.follower !== undefined && (x.getAttribute("data-fol") === "on") === !!j.follower);
-      x.disabled = VIEW || ctl === "other";
+      x.disabled = busy;
       x.classList.toggle("isdef", j.follower_default !== undefined && (x.getAttribute("data-fol") === "on") === !!j.follower_default);
     });
     document.querySelectorAll("[data-cam]").forEach(function (x) {
       var f = Number(x.getAttribute("data-cam"));
       x.classList.toggle("on", Number(j.cam_fps || 30) === f);
       x.classList.toggle("isdef", Number(j.cam_default || 30) === f);
-      x.disabled = !!j.cam_busy || VIEW || ctl === "other" || flying || m.engaged || ph === "WASP_FLIGHT";
+      x.disabled = !!j.cam_busy || busy || !!run;
     });
     var fr = j.cam_frame, cap = j.cam_capture || "";
     var sens = (j.cam_sensor === undefined || j.cam_sensor === null) ? "" : ("sensor " + j.cam_sensor);
@@ -2018,101 +878,47 @@
       var e = Number(x.getAttribute("data-engine")), have = engs.indexOf(e) >= 0;
       x.classList.toggle("on", Number(j.engine) === e);
       x.classList.toggle("isdef", Number(j.engine_default) === e);
-      x.disabled = !have || !!j.engine_busy || VIEW || ctl === "other" || flying || m.engaged || ph === "WASP_FLIGHT";
+      x.disabled = !have || !!j.engine_busy || busy || !!run;
       x.title = have ? "" : "No " + e + " px engine on the Jetson";
     });
     document.querySelectorAll("[data-stabilization]").forEach(function (x) {
       var on = (x.getAttribute("data-stabilization") === "on") === !!j.video_stabilization;
       x.classList.toggle("on", on);
       x.setAttribute("aria-pressed", String(on));
-      x.disabled = j.video_stabilization === undefined || VIEW || ctl === "other";
+      x.disabled = j.video_stabilization === undefined || busy;
     });
-    document.querySelectorAll("[data-sky=on], [data-autoen=off]").forEach(function (x) { x.classList.add("isdef"); });
-    document.querySelectorAll(".seg[data-g]").forEach(function (seg) {
-      var g = seg.getAttribute("data-g");
-      seg.querySelectorAll("button").forEach(function (b) {
-        var L = b.getAttribute("data-lv");
-        b.classList.toggle("on", lv[g] === L);
-        b.classList.toggle("isdef", ld[g] === L);
-        b.querySelector("i").textContent = val[g](L);
-      });
-    });
-    if (!wasp) paintSeeker(j, m, ctl);
+    paintSeeker(j, m, sk, run, busy, ctl);
     if (j.console_seq !== undefined && j.console_seq > consoleSeq) pullConsole();
   }
 
-  // ---- SEEKER: tiles, the action buttons, the missions --------------------
+  // ---- SEEKER: tiles, ABORT, the missions ---------------------------------
   var SK = {view: null, built: null, result: null, alertShown: 0, beepT: null, audio: null};
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function openSheetId(id) { $(id).classList.add("open"); }
   function closeSheetId(id) { $(id).classList.remove("open"); }
   function seekerOf(j) { return (j && j.mission && j.mission.seeker) || null; }
-  function paintSeeker(j, m, ctl) {
-    var sk = m.seeker || {}, run = sk.run, busy = VIEW || ctl === "other";
-    S("c_arm", j.armed ? "ARMED" + (m.height_m === null || m.height_m === undefined ? "" : " · " + fmt(m.height_m, 1) + " m") : "DISARMED",
-      j.armed ? "on" : "");
-    // GPS / Compass as on the WASP screen; ASTERIX: is the UDP feed live.
+  function paintSeeker(j, m, sk, run, busy, ctl) {
+    // GPS: the satellite count once the receiver talks to the FC; then the compass.
     var gps = m.gps || {}, gpsOn = Number(gps.fix) >= 1, comp = !!m.compass_ok;
     S("c_sgps", (gpsOn ? (Number(gps.sats) || 0) + " sat" : "NO") + " / " + (comp ? "YES" : "NO"),
       gps.ok && comp && m.position_ok ? "ok" : !gpsOn ? "bad" : "warn");
-    var cs = sk.cue || {}, rf = cs.rfd || {}, live = cs.rx_age !== null && cs.rx_age !== undefined && cs.rx_age < 3;
-    var rfdLive = rf.rx_age !== null && rf.rx_age !== undefined && rf.rx_age < 3;
-    S("c_ast", live ? (rfdLive ? "RFD LIVE" : "LIVE") + " · " + (cs.tracks || []).length + " trk"
-      : cs.rx_age !== null && cs.rx_age !== undefined ? "STALE " + Math.round(cs.rx_age) + " s"
-      : rf.open ? "RFD · NO DATA" : "NO DATA",
-      live ? ((cs.tracks || []).length ? "ok" : "warn") : "bad");
-    $("c_ast").title = "RFD " + (rf.dev ? rf.dev + (rf.open ? " open" : " closed") : "not found") + (rf.error ? " (" + rf.error + ")" : "")
-      + " · " + (rf.lines || 0) + " lines; UDP " + cs.port + ": " + (cs.packets || 0) + " packets" + (cs.error ? " (" + cs.error + ")" : "");
-    var bt = m.battery || {};
-    S("c_bat", bt.pct !== null && bt.pct !== undefined ? bt.pct + "%" + (bt.v ? " " + fmt(bt.v, 1) + "V" : "")
-      : bt.v ? fmt(bt.v, 1) + " V" : "--", bt.pct === null || bt.pct === undefined ? "" : bt.pct >= 60 ? "ok" : bt.pct >= 30 ? "warn" : "bad");
+    $("c_sgps").title = (gpsOn ? "GPS connected, fix type " + gps.fix + (gps.ok ? " (3D, ready)" : " (searching)") : "No GPS: not connected or not talking to the FC")
+      + "; compass " + (comp ? "healthy" : "missing");
     $("simtag").hidden = !sk.sim; $("chip_sim").hidden = !sk.sim;
     var f = m.fence || {}, chip = $("chip_sfence"), live = fenceLive(m);
     chip.textContent = !f.armed ? "NONE" : f.inside === false ? "OUT" : live ? "ON" : "NO GPS";
     chip.className = "chip" + (!f.armed ? " bad" : f.inside === false ? " bad" : live ? " on" : " warn");
     paintFence(m);
-    // The panel, as on the WASP screen: four tools (or the HUD in flight), then
-    // ABORT on the left and the main action on the right.
+    // The panel: three tools (the mission HUD in flight), then ABORT.
     $("seeker_tools").hidden = !!run; $("msn_hud").hidden = !run;
     document.body.classList.toggle("msn-run", !!run);
-    var cue = sk.cue || {}, tg = cue.target, seek = sk.seek || {}, be = $("b_eng");
-    var main = $("s_main"), label = "SEEK", sub = "", cls = "big", act = "";
-    if (run) {
-      var ai = run.state === "AI";
-      label = ai ? "AI FLYING" : run.id === "SEEK" ? (run.offer ? "ANSWER ↑" : run.seek === "WAIT" ? "WAITING" : "SEEKING") : run.id + " RUNNING";
-      sub = ai ? "ABORT = fly home" : run.state === "RUNNING" ? (run.steps[run.step_i] || "") : run.why || run.state;
-      cls += " flying";
-    } else if (!j.armed) {
-      label = "SEEK"; cls += " seek";
-      act = seek.ready ? "seek" : "";
-      sub = seek.ready ? (tg ? "→ " + tg.label + " · " + tg.dist_m + " m" : "go") : shortSeek(seek.why);
-    } else {
-      // In the air without SEEK (the pilot flew it up in ALT_HOLD): the AI's ENGAGE, as before.
-      label = $("engtxt").textContent || "ENGAGE"; sub = m.auto_enabled ? "AUTO" : "AI";
-      if (be.classList.contains("go")) cls += " flying";
-      else { cls += " engage"; act = be.disabled ? "" : "engage"; }
-    }
-    main.className = cls; main.setAttribute("data-action", act);
-    main.disabled = !act || busy;
-    T("s_maintxt", label); T("s_mainsub", sub || " ");
-    main.setAttribute("aria-label", label + (sub ? ": " + sub : ""));
-    var ab = $("s_abort");
-    ab.disabled = busy || !(run || j.armed);
-    T("s_abort_sub", run ? "RTL · fly home" : j.armed ? "stop the AI" : "in flight only");
-    if ($("pop_cue").classList.contains("open")) paintCue(sk, j, busy);
     document.querySelectorAll("#seeker_tools .sktool").forEach(function (t) { t.disabled = busy; });
-    if (run) {
-      paintHud(run, j);
-      S("c_mode", j.linked ? (j.fc_mode || "?") : "NO FC", !j.linked ? "bad"
-        : ["GUIDED", "RTL", "LAND", "BRAKE"].indexOf(j.fc_mode) >= 0 ? "ok" : "warn");
-      if (run.state !== "AI") {
-        var bd = $("badge"); bd.style.display = "block"; bd.className = "badge";
-        bd.textContent = run.id + " · " + (run.state === "RUNNING" ? run.steps[run.step_i] || "" : run.state);
-      }
-    }
+    var ab = $("s_abort");
+    ab.disabled = busy || !run;
+    T("s_abort_sub", run ? "RTL · fly home" : "no mission running");
+    ab.setAttribute("aria-label", run ? "ABORT: stop the mission and fly home (RTL)" : "ABORT: no mission running");
+    if (run) paintHud(run, j);
     paintAlert(sk.alert);
-    paintOffer(run ? run.offer : groundOffer(sk, j, busy), busy);
-    paintCueBubbles(sk, j);
     // A mission started from its own screen runs, and ends, on that screen.
     var here = $("sh_mission").classList.contains("open") && SK.view;
     if ($("sh_missions").classList.contains("open")) paintList(sk, j);
@@ -2131,16 +937,14 @@
   // Back from the main screen into a running mission's screen.
   $("msn_hud").addEventListener("click", function (e) {
     var run = (seekerOf(LAST) || {}).run;
-    if (run && run.id !== "SEEK" && !e.target.closest("button")) openMission(run.id);
+    if (run && !e.target.closest("button")) openMission(run.id);
   });
   function paintHud(run, j) {
     T("mh_name", run.id + " · " + run.name);
     var st = $("mh_state"), stt = run.state === "RUNNING" ? (run.wait_next ? "WAITING" : "RUNNING") : run.state;
     st.textContent = stt; st.className = "mh-state" + (run.state === "ABORTED" ? " bad" : run.state === "PILOT" || run.wait_next ? " warn" : "");
     T("mh_n", (run.step_i + 1) + "/" + run.steps.length);
-    T("mh_step", run.state === "RUNNING" ? (run.seek === "WAIT" ? "Holding here: waiting for a new ASTERIX target"
-        : run.offer ? run.offer.kind === "engage" ? "Holding on the target: answer ENGAGE?" : "New target: answer the question"
-        : run.steps[run.step_i] || "")
+    T("mh_step", run.state === "RUNNING" ? run.steps[run.step_i] || ""
       : (run.why || run.state) + (run.state === "HOVER" ? " · choose RTL or LAND" : ""));
     T("mh_t", Math.round(run.step_s) + " s");
     T("mh_alt", run.alt === null ? "--" : fmt(run.alt, 1) + (run.target_alt !== null ? " / " + fmt(run.target_alt, 0) : "") + " m");
@@ -2155,12 +959,6 @@
     $("mh_vid").className = run.video_age !== null && run.video_age < 1 ? "ok" : "bad";
     $("mh_gcs").className = run.muted ? "bad" : "ok";
     T("mh_gcs", run.muted ? "GCS OFF" : "GCS");
-    var c = run.cue, cm = run.cam;
-    $("mh_cue").hidden = !c && !cm;
-    if (c || cm) T("mh_cue", (c ? "TARGET " + c.label + " · " + c.dist_m + " m · " + ("00" + c.bearing).slice(-3) + "°"
-      + (c.alt_rel !== null ? " · " + Math.round(c.alt_rel) + " m" : "") + " · " + c.age_s + " s" : "")
-      + (cm ? (c ? "\n" : "") + "CAMERA " + (cm.az >= 0 ? "+" : "") + cm.az + "° · "
-        + (Math.abs(cm.err) < 2 ? "on the aim mark" : (cm.err > 0 ? "above" : "below") + " the mark " + Math.abs(cm.err) + "°") : ""));
     $("mh_warn").hidden = !run.throttle_low;
     $("mh_next").hidden = !run.wait_next;
     $("mh_rtl").hidden = $("mh_land").hidden = !run.can_after;
@@ -2178,84 +976,6 @@
       cmd("msn=alertshown:" + a.n, true);
       startBeep();
     }
-  }
-  // On the ground: an ASTERIX target that arrives asks to LOCK it and SEEK; several
-  // ask to choose one. Each target asks once (NO, or a tap, remembers it).
-  SK.known = {}; SK.dismissed = {};
-  function paintCueBubbles(sk, j) {
-    var box = $("cue_bubbles"); box.textContent = "";
-    if (j.armed || (sk.run && sk.run.id === "SEEK")) return;
-    var tracks = (sk.cue || {}).tracks || [];
-    tracks.forEach(function (t) {
-      if (!t.fresh || !SK.dismissed[t.key]) return;
-      var b = document.createElement("div");
-      b.className = "cue-bubble";
-      b.textContent = t.label;
-      b.onclick = function () {
-        delete SK.dismissed[t.key];
-        delete SK.known[t.key];
-      };
-      box.appendChild(b);
-    });
-    Object.keys(SK.dismissed).forEach(function (k) {
-      if (!tracks.some(function (t) { return t.key === k && t.fresh; })) delete SK.dismissed[k];
-    });
-  }
-  function groundOffer(sk, j, busy) {
-    var cue = sk.cue || {}, fresh = (cue.tracks || []).filter(function (t) { return t.fresh; });
-    if (j.armed || busy || sk.run) return null;
-    var newer = fresh.filter(function (t) { return !SK.known[t.key]; });
-    if (!newer.length) return null;
-    if (fresh.length > 1) return {n: "pick:" + newer.map(function (t) { return t.key; }).join(","), kind: "pick",
-      keys: fresh.map(function (t) { return t.key; }), text: fresh.length + " ASTERIX targets: choose the one to SEEK"};
-    var t = newer[0];
-    return {n: "lock:" + t.key, kind: "lock", key: t.key, text: "ASTERIX target " + t.label
-      + (t.dist_m !== null ? " · " + t.dist_m + " m · " + ("00" + t.bearing).slice(-3) + "°" : "")
-      + (t.alt_rel !== null ? " · " + (t.alt_rel >= 0 ? "+" : "") + Math.round(t.alt_rel) + " m" : "") + ": LOCK it and SEEK?"};
-  }
-  // SEEK's questions: a new target (switch / follow), and the ground LOCK / choose.
-  var OFFER = null;
-  function paintOffer(o, busy) {
-    var box = $("msn_offer");
-    box.hidden = !o;
-    OFFER = o || null;
-    if (!o) return;
-    T("msn_offer_t", o.text);
-    box.className = "msn-offer" + (o.kind === "engage" ? " engage" : "");
-    T("msn_offer_yes", o.kind === "lock" ? "YES · SEEK" : o.kind === "pick" ? "CHOOSE" : o.kind === "switch" ? "SWITCH" : "FOLLOW");
-    T("msn_offer_no", o.kind === "pick" ? "LATER" : o.kind === "switch" ? "KEEP" : "NO");
-    $("msn_offer_yes").disabled = $("msn_offer_no").disabled = busy;
-    if (SK.offerShown !== o.n) { SK.offerShown = o.n; chime(); }
-  }
-  function answer(yes) {
-    if (!OFFER) return;
-    var o = OFFER; $("msn_offer").hidden = true; OFFER = null;
-    if (o.kind === "lock" || o.kind === "pick") {
-      (o.keys || [o.key]).forEach(function (k) { SK.known[k] = true; });
-      if (!yes) {
-        (o.keys || [o.key]).forEach(function (k) { SK.dismissed[k] = true; });
-        return;
-      }
-      SK.pick = true;
-      if (o.kind === "lock") pick("msn=cue:select:" + o.key);
-      else { openPop("pop_cue"); paintCue(seekerOf(LAST), LAST, false); }
-      return;
-    }
-    cmd("msn=offer:" + (yes ? "yes" : "no") + ":" + o.n);
-  }
-  $("msn_offer_yes").onclick = function () { answer(true); };
-  $("msn_offer_no").onclick = function () { answer(false); };
-  function chime() {
-    try {
-      var A = window.AudioContext || window.webkitAudioContext;
-      if (!A) return;
-      SK.audio = SK.audio || new A();
-      [0, 0.18].forEach(function (dt, i) {
-        var o = SK.audio.createOscillator(), g = SK.audio.createGain(), t = SK.audio.currentTime + dt;
-        o.frequency.value = i ? 1175 : 880; g.gain.setValueAtTime(0.2, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
-        o.connect(g); g.connect(SK.audio.destination); o.start(t); o.stop(t + 0.26);
-      });
-    } catch (e) {}
   }
   function startBeep() {
     stopBeep();
@@ -2669,179 +1389,10 @@
     if (this.disabled) return;
     e.preventDefault(); cmd("abort=1");
   });
-  function shortSeek(why) {
-    if (!why) return "checking…";
-    if (/ASTERIX/.test(why)) return "no ASTERIX target";
-    if (/Geofence/.test(why)) return "draw a geofence";
-    if (/GPS/.test(why)) return "waiting for GPS";
-    if (/Battery/.test(why)) return "battery";
-    if (/radio/.test(why)) return "pilot radio off";
-    if (/Camera/.test(why)) return "camera 90°";
-    return why.length > 24 ? why.slice(0, 23) + "…" : why;
-  }
-  var CUEBUILT = false;
-  function paintCue(sk, j, busy) {
-    var cue = sk.cue || {}, seek = sk.seek || {}, st = $("cue_status");
-    var rf = cue.rfd || {};
-    st.textContent = "RFD radio: " + (rf.dev ? rf.dev.replace(/^.*\//, "") + (rf.open ? " open @" + rf.baud : " not open") : "not found")
-      + (rf.error ? " (" + rf.error + ")" : "") + " · " + (rf.lines || 0) + " lines"
-      + (rf.bad ? ", " + rf.bad + " bad" : "") + (rf.rx_age !== null && rf.rx_age !== undefined ? ", last " + rf.rx_age + " s ago" : "")
-      + "\nUDP " + cue.port + (cue.mcast ? " · " + cue.mcast : "") + ": " + (cue.error || (cue.packets || 0) + " packets"
-      + (cue.rx_age !== null && cue.rx_age !== undefined ? ", last " + cue.rx_age + " s ago" : "")) + " · " + (cue.tracks || []).length + " tracks";
-    st.className = "cue-status" + (!rf.open && cue.error ? " bad" : "");
-    if (SK.pick) st.textContent = "CHOOSE THE TARGET: SEEK starts with it\n" + st.textContent;
-    st.style.whiteSpace = "pre-line";
-    var box = $("cue_tracks"); box.textContent = "";
-    var near = el("button", "cue-item" + (cue.selected ? "" : " on"));
-    near.appendChild(el("b", "", "NEAREST")); near.appendChild(el("span", "", "the closest fresh track"));
-    near.onclick = function () { pick("msn=cue:nearest"); };
-    near.disabled = busy; box.appendChild(near);
-    (cue.tracks || []).forEach(function (t) {
-      var b = el("button", "cue-item" + (cue.selected === t.key ? " on" : "") + (t.fresh ? "" : " stale"));
-      b.appendChild(el("b", "", t.label));
-      b.appendChild(el("span", "", (t.dist_m !== null ? t.dist_m + " m · " + ("00" + t.bearing).slice(-3) + "°" : "--")
-        + (t.alt_rel !== null ? " · " + (t.alt_rel >= 0 ? "+" : "") + Math.round(t.alt_rel) + " m" : "")
-        + (t.speed !== null ? " · " + t.speed + " m/s" : "") + " · " + t.age_s + " s"));
-      b.onclick = function () { pick("msn=cue:select:" + t.key); };
-      b.disabled = busy; box.appendChild(b);
-    });
-    var ol = $("seek_steps"); ol.textContent = "";
-    (seek.steps || []).forEach(function (s) { ol.appendChild(el("li", "", s)); });
-    var pb = $("seek_params");
-    if (!CUEBUILT) {
-      CUEBUILT = true;
-      (seek.params || []).forEach(function (x) {
-        var row = el("div", "mc-p"); row.appendChild(el("span", "", x.t));
-        if (x.ch) {
-          var seg = el("div", "seg"); seg._key = x.k;
-          x.ch.forEach(function (c) { var b = el("button", "", c); b._v = c; b.onclick = function () { setSeek(x.k, c); }; seg.appendChild(b); });
-          row.appendChild(seg);
-        } else row.appendChild(numInput(x, function (v, inp) { setSeek(x.k, v, inp); }));
-        pb.appendChild(row);
-      });
-    }
-    (seek.params || []).forEach(function (x) {
-      pb.querySelectorAll("input").forEach(function (inp) {
-        if (inp._key === x.k && document.activeElement !== inp) { inp.value = x.v; inp._was = x.v; }
-        inp.disabled = busy;
-      });
-      pb.querySelectorAll(".seg").forEach(function (seg) {
-        if (seg._key === x.k) seg.querySelectorAll("button").forEach(function (b) { b.classList.toggle("on", b._v === x.v); b.disabled = busy; });
-      });
-    });
-    [["cue_port", cue.port], ["cue_mcast", cue.mcast || ""], ["cue_iface", cue.iface || ""]].forEach(function (x) {
-      if (document.activeElement !== $(x[0]) && !$(x[0])._dirty) $(x[0]).value = x[1];
-    });
-  }
-  // A tap on a target selects it; after SEEK's "choose the target" it also starts SEEK.
-  function pick(q) {
-    var go = SK.pick;
-    cmd(q).then(function (j) {
-      if (!go || !j || j.refused) return;
-      SK.pick = false; closePops();
-      var seek = (seekerOf(j) || {}).seek || {};
-      // Locked; SEEK only when its checks pass, else say what is missing.
-      if (seek.ready) cmd("msn=start:SEEK");
-      else note("Target locked · SEEK blocked: " + (seek.why || "checks not done"), true);
-    });
-  }
-  function setSeek(key, val, inp) {
-    cmd("msn=set:SEEK:" + key + ":" + val).then(function (j) {
-      if (j && !j.refused) { var s = $("seek_saved"); s.classList.add("on"); setTimeout(function () { s.classList.remove("on"); }, 1400); }
-      else if (inp && inp._was !== undefined) inp.value = inp._was;
-    });
-  }
-  ["cue_port", "cue_mcast", "cue_iface"].forEach(function (id) { $(id).addEventListener("input", function () { $(id)._dirty = true; }); });
-  $("cue_apply").onclick = function () {
-    cmd("msn=cue:udp:" + $("cue_port").value + ":" + $("cue_mcast").value.trim() + ":" + $("cue_iface").value.trim())
-      .then(function () { ["cue_port", "cue_mcast", "cue_iface"].forEach(function (id) { $(id)._dirty = false; }); });
-  };
-  $("s_main").addEventListener("pointerdown", function (e) {
-    var act = this.getAttribute("data-action");
-    if (this.disabled || !act) return;
-    e.preventDefault();
-    if (act === "seek") {
-      // More than one target and none picked: choose first, that tap starts SEEK.
-      var c = (seekerOf(LAST) || {}).cue || {}, fresh = (c.tracks || []).filter(function (t) { return t.fresh; });
-      if (fresh.length > 1 && !c.selected) { SK.pick = true; openPop("pop_cue"); paintCue(seekerOf(LAST), LAST, false); }
-      else cmd("msn=start:SEEK");
-    } else $("b_eng").dispatchEvent(new Event("pointerdown"));
-  });
-  $("tile_ast").addEventListener("click", function () { if (LAST && seekerOf(LAST)) openPop("pop_cue"); });
-  $("tile_ast").addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("tile_ast").click(); } });
   $("mh_next").onclick = function () { cmd("msn=next"); };
   $("mh_rtl").onclick = function () { cmd("msn=after:RTL"); };
   $("mh_land").onclick = function () { cmd("msn=after:LAND"); };
 
-  function short(why) {
-    if (!why) return "";
-    if (/GPS/.test(why)) return "waiting for GPS";
-    if (/camera|90/.test(why)) return "confirm camera 90°";
-    if (/ACRO/.test(why)) return "mode switch DOWN (ACRO)";
-    if (/attitude/.test(why)) return "waiting for attitude";
-    if (/heartbeat|FC link/.test(why)) return "no FC link";
-    if (/geofence/.test(why)) return why.replace(/^geofence:?\s*/i, "fence: ");
-    return why.length > 34 ? why.slice(0, 33) + "…" : why;
-  }
-  // The spool-up countdown runs smoothly between the 4 Hz state polls.
-  var ARMCD = null;
-  setInterval(function () {
-    if (!ARMCD) return;
-    var as = performance.now() / 1000 - ARMCD.t0;
-    if (as >= ARMCD.settle) return;
-    T("armtxt", "LAUNCH IN " + Math.max(0.1, ARMCD.settle - as).toFixed(1));
-    $("armprog").style.width = Math.round(as / ARMCD.settle * 100) + "%";
-  }, 50);
-  function paintWasp(j, m, ph, testMode, ctl) {
-    var gps = m.gps || {}, comp = !!m.compass_ok, gpsOk = !!gps.ok;
-    // GPS: the satellite count once the receiver talks to the FC (fix 1 = connected,
-    // still searching), NO when there is no receiver or it went silent.
-    var gpsOn = Number(gps.fix) >= 1;
-    S("c_gps", (gpsOn ? (Number(gps.sats) || 0) + " sat" : "NO") + " / " + (comp ? "YES" : "NO"),
-      gpsOk && comp ? "ok" : !gpsOn ? "bad" : "warn");
-    $("c_gps").title = (gpsOn ? "GPS connected, fix type " + gps.fix + (gpsOk ? " (3D, ready)" : " (searching)") : "No GPS: not connected or not talking to the FC")
-      + "; compass " + (comp ? "healthy" : "missing");
-    var f = m.fence || {}, chip = $("chip_fence"), live = fenceLive(m);
-    // ON only when it really works: a fence, GPS, compass and a position.
-    chip.textContent = !f.armed ? "NONE" : f.inside === false ? "OUT" : live ? "ON" : "NO GPS";
-    chip.className = "chip" + (!f.armed ? "" : f.inside === false ? " bad" : live ? " on" : " warn");
-    $("chip_test").textContent = testMode ? "ON" : "OFF";
-    $("chip_test").className = "chip" + (testMode ? " on" : "");
-    paintFence(m);
-
-    var b = $("b_arm"), armed = !!j.armed, as = m.armed_s, settle = m.arm_settle_s || 2;
-    var busy = VIEW || ctl === "other", label = "ARM", sub = "", cls = "big arm", action = "", prog = 0;
-    var wp = m.wasp_progress || {};
-    if (ph === "SAFEDOWN" || ph === "SAFEDOWN_FAILED") { label = "SAFEDOWN"; sub = "the pilot's switch: MIDDLE"; }
-    else if (ph === "WASP_FLIGHT") { label = "WASP FLYING"; sub = "SAFEDOWN = fly home"; cls += " flying"; }
-    else if (ph === "WASP_DONE") { label = "DONE"; sub = "disarm to reset"; }
-    else if (!armed) {
-      var why = m.arming ? "" : (m.wasp_arm_why || (testMode && !m.test_target ? "place a test target" : "")
-        || (f.armed && f.inside === false ? "geofence: drone outside" : "")
-        || (f.armed && f.inside !== true ? "geofence: no GPS position" : ""));
-      label = m.arming ? "ARMING…" : "ARM"; sub = m.arming ? "" : (short(why) || "the app arms the drone");
-      action = why || m.arming ? "" : "arm";
-    } else if (ph === "WASP_READY" && as !== null && as !== undefined && as < settle) {
-      ARMCD = {t0: performance.now() / 1000 - as, settle: settle};
-      label = "LAUNCH IN " + Math.max(0.1, settle - as).toFixed(1); sub = "armed · motors spooling"; cls += " arming"; prog = as / settle;
-    } else if (ph === "WASP_READY") {
-      label = "LAUNCH WASP"; cls += " launch";
-      if (wp.stage === "COUNTDOWN") { sub = "launching"; }
-      else if (m.gate_why) { sub = short(m.gate_why); }
-      else if (testMode && !m.test_target) { sub = "place a test target"; }
-      else { sub = "tap to launch"; action = "launch"; }
-    } else { label = "ARMED"; sub = short(m.gate_why) || "mode switch DOWN (ACRO)"; }
-    if (cls.indexOf("arming") < 0) ARMCD = null;
-    b.className = cls;
-    b.setAttribute("data-action", action);
-    b.disabled = !action || busy;
-    T("armtxt", label); T("armsub", sub || "\u00a0");
-    b.setAttribute("aria-label", label + (sub ? ": " + sub : ""));
-    $("armprog").style.width = Math.round(Math.max(0, Math.min(1, prog)) * 100) + "%";
-    T("sdsub", ph === "WASP_FLIGHT" ? "level · fly home · land" : armed && ph === "WASP_READY" ? "cancel · disarm"
-      : ph === "SAFEDOWN" ? "flying home" : "level · fly home · land");
-    document.querySelectorAll(".tool").forEach(function (t) { t.disabled = busy; });
-  }
 
   // ---- Geofence map: Web Mercator, satellite tiles when the phone has internet,
   // a metre grid always. DRAFT is the polygon being edited, saved with Save.
@@ -3077,7 +1628,7 @@
   function fenceLive(m) {
     return !!((m.gps || {}).ok && m.compass_ok && m.position);
   }
-  function fenceLocked(m) { return VIEW || (LAST && LAST.control === "other") || m.phase === "WASP_FLIGHT" || m.phase === "SAFEDOWN"; }
+  function fenceLocked(m) { return VIEW || (LAST && LAST.control === "other") || !!((m.seeker || {}).run); }
   var fmPos = "";
   function paintFence(m) {
     var f = m.fence || {}, st = $("fence_status"), txt, cls = "";
@@ -3117,119 +1668,6 @@
         if (atEnd) B.scrollTop = B.scrollHeight;
       }).catch(function () {}).then(function () { pulling = false; });
   }
-
-  var tape = $("tape"), tctx = tape.getContext("2d"), dialc = $("dialc"), dctx = dialc.getContext("2d"),
-      hdgDisp = null, tPrev = 0, lastKey = "", dialKey = "";
-  var CARD = {0: "N", 45: "NE", 90: "E", 135: "SE", 180: "S", 225: "SW", 270: "W", 315: "NW"};
-  function wrap(a) { a %= 360; return a < 0 ? a + 360 : a; }
-  function adiff(a, b) { var d = wrap(a - b); return d > 180 ? d - 360 : d; }
-  function drawTape(now) { renderTape(now); renderDial(); requestAnimationFrame(drawTape); }
-  function renderDial() {
-    var val = SEL !== null ? SEL : (hdgDisp !== null ? hdgDisp : null);
-    var dpr = window.devicePixelRatio || 1, w = dialc.clientWidth, h = dialc.clientHeight;
-    var key = (val === null ? "n" : val.toFixed(1)) + "|" + w + "|" + h + "|" + dpr + "|" + LOCKHDG + "|" + (SEL !== null);
-    if (key === dialKey) return;
-    dialKey = key;
-    if (dialc.width !== Math.round(w * dpr) || dialc.height !== Math.round(h * dpr)) {
-      dialc.width = Math.round(w * dpr); dialc.height = Math.round(h * dpr);
-    }
-    var c = dctx, PX = 4;
-    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
-    if (val === null) {
-      c.fillStyle = "rgba(255,255,255,.5)"; c.font = "11px UC, sans-serif"; c.textAlign = "center";
-      c.textBaseline = "middle"; c.fillText("---", w / 2, h / 2); return;
-    }
-    c.textAlign = "center"; c.textBaseline = "top";
-    var span = w / 2 / PX + 5;
-    for (var b = Math.floor((val - span) / 5) * 5; b <= val + span; b += 5) {
-      var x = w / 2 + (b - val) * PX, bb = wrap(b), major = bb % 15 === 0;
-      c.strokeStyle = major ? "rgba(255,255,255,.85)" : "rgba(255,255,255,.35)"; c.lineWidth = 1;
-      c.beginPath(); c.moveTo(x, h); c.lineTo(x, h - (major ? 10 : 5)); c.stroke();
-      if (major && Math.abs(x - w / 2) > 30) {
-        var card = CARD[bb];
-        c.font = card ? "700 12px U, sans-serif" : "11px UC, sans-serif";
-        c.fillStyle = card ? "#ff8a1f" : "rgba(255,255,255,.75)";
-        c.fillText(card || String(bb), x, 7);
-      }
-    }
-    if (LOCKHDG !== null) {
-      var lo = adiff(LOCKHDG, val), lx = w / 2 + lo * PX;
-      c.fillStyle = "#fff"; c.beginPath();
-      if (Math.abs(lo) * PX < w / 2 - 4) { c.moveTo(lx - 6, 0); c.lineTo(lx, 8); c.lineTo(lx + 6, 0); }
-      else if (lo > 0) { c.moveTo(w - 3, h / 2 - 6); c.lineTo(w - 11, h / 2); c.lineTo(w - 3, h / 2 + 6); }
-      else { c.moveTo(3, h / 2 - 6); c.lineTo(11, h / 2); c.lineTo(3, h / 2 + 6); }
-      c.closePath(); c.fill();
-    }
-    var txt = ("00" + Math.round(wrap(val)) % 360).slice(-3);
-    c.fillStyle = SEL !== null ? "#ff8a1f" : "#fff";
-    if (c.roundRect) { c.beginPath(); c.roundRect(w / 2 - 28, h / 2 - 12, 56, 24, 6); c.fill(); }
-    else c.fillRect(w / 2 - 28, h / 2 - 12, 56, 24);
-    c.fillStyle = SEL !== null ? "#1a0d00" : "#30353c"; c.textAlign = "center"; c.textBaseline = "middle";
-    c.font = "700 14px UM, monospace"; c.fillText(txt + "°", w / 2, h / 2 + 1);
-  }
-  function renderTape(now) {
-    var dt = tPrev ? Math.min(0.2, (now - tPrev) / 1000) : 0; tPrev = now;
-    if (HDG === null) hdgDisp = null;
-    else if (hdgDisp === null) hdgDisp = HDG;
-    else if (Math.abs(adiff(HDG, hdgDisp)) < 0.05) hdgDisp = HDG;
-    else hdgDisp = wrap(hdgDisp + adiff(HDG, hdgDisp) * (1 - Math.exp(-dt / 0.12)));
-    var dpr = window.devicePixelRatio || 1, w = tape.clientWidth, h = tape.clientHeight;
-    var key = (hdgDisp === null ? "n" : hdgDisp.toFixed(2)) + "|" + w + "|" + h + "|" + dpr + "|" + LOCKHDG + "|" + SEL + "|" + HFOV;
-    if (key === lastKey) return;
-    lastKey = key;
-    if (tape.width !== Math.round(w * dpr) || tape.height !== Math.round(h * dpr)) {
-      tape.width = Math.round(w * dpr); tape.height = Math.round(h * dpr);
-    }
-    var c = tctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
-    var half = Math.tan(HFOV / 2 * Math.PI / 180);
-    if (hdgDisp !== null) {
-      c.textAlign = "center"; c.textBaseline = "top";
-      var b0 = Math.floor((hdgDisp - HFOV / 2 - 5) / 5) * 5;
-      for (var b = b0; b <= hdgDisp + HFOV / 2 + 5; b += 5) {
-        var off = adiff(b, hdgDisp);
-        if (Math.abs(off) > HFOV / 2 + 1) continue;
-        var x = w * (0.5 + 0.5 * Math.tan(off * Math.PI / 180) / half), bb = wrap(b), major = bb % 15 === 0;
-        c.strokeStyle = major ? "rgba(255,255,255,.85)" : "rgba(255,255,255,.4)"; c.lineWidth = 1;
-        c.beginPath(); c.moveTo(x, h); c.lineTo(x, h - (major ? 7 : 4)); c.stroke();
-        if (major && Math.abs(x - w / 2) > 30) {
-          var card = CARD[bb];
-          c.font = card ? "700 12px U, sans-serif" : "11px UC, sans-serif";
-          c.fillStyle = card ? "#ff8a1f" : "rgba(255,255,255,.8)";
-          c.fillText(card || String(bb), x, 3);
-        }
-      }
-    }
-    if (hdgDisp !== null && LOCKHDG !== null) {
-      var lo = adiff(LOCKHDG, hdgDisp);
-      c.fillStyle = "#ffffff"; c.strokeStyle = "rgba(0,0,0,.6)"; c.lineWidth = 1;
-      c.beginPath();
-      if (Math.abs(lo) <= HFOV / 2) {
-        var lx = w * (0.5 + 0.5 * Math.tan(lo * Math.PI / 180) / half);
-        c.moveTo(lx - 6, h); c.lineTo(lx + 6, h); c.lineTo(lx, h - 9);
-      } else if (lo > 0) { c.moveTo(w - 2, h / 2); c.lineTo(w - 11, h / 2 - 6); c.lineTo(w - 11, h / 2 + 6); }
-      else { c.moveTo(2, h / 2); c.lineTo(11, h / 2 - 6); c.lineTo(11, h / 2 + 6); }
-      c.closePath(); c.fill(); c.stroke();
-    }
-    if (hdgDisp !== null && SEL !== null) {
-      var so = adiff(SEL, hdgDisp);
-      c.strokeStyle = "#ff8a1f"; c.lineWidth = 2; c.beginPath();
-      if (Math.abs(so) <= HFOV / 2) {
-        var sx = w * (0.5 + 0.5 * Math.tan(so * Math.PI / 180) / half);
-        c.moveTo(sx, 0); c.lineTo(sx, h);
-      } else if (so > 0) { c.moveTo(w - 3, 3); c.lineTo(w - 3, h - 3); }
-      else { c.moveTo(3, 3); c.lineTo(3, h - 3); }
-      c.stroke();
-    }
-    var txt = hdgDisp === null ? "---°" : ("00" + Math.round(wrap(hdgDisp)) % 360).slice(-3) + "°";
-    c.font = "13px UM, monospace"; var bw = c.measureText(txt).width + 14;
-    c.fillStyle = "#ff8a1f"; c.beginPath();
-    if (c.roundRect) c.roundRect(w / 2 - bw / 2, 2, bw, 17, 5); else c.rect(w / 2 - bw / 2, 2, bw, 17);
-    c.fill();
-    c.beginPath(); c.moveTo(w / 2 - 5, 19); c.lineTo(w / 2 + 5, 19); c.lineTo(w / 2, h); c.closePath(); c.fill();
-    c.fillStyle = "#1a0d00"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(txt, w / 2, 11);
-  }
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { lastKey = ""; dialKey = ""; });
-  requestAnimationFrame(drawTape);
 
   var v = $("v");
   v.onerror = function () { setTimeout(function () { v.src = "/stream.mjpg?t=" + Date.now(); }, 1000); };

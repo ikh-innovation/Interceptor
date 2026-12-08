@@ -1,12 +1,11 @@
 Video Stabilization is in Parameters → Detection, directly below Camera's
 30 FPS / 60 FPS buttons. It starts OFF and can be changed while the CSI camera
-is running, including during Wasp flight. The existing control lease applies.
+is running, including during a mission. The existing control lease applies.
 
 ON stabilizes the web stream and local OpenCV preview. OFF restores the original
 annotated feed on the next camera frame. Neither command reopens the camera.
 Detection, guidance, camera settings, and recorded video keep their existing
-coordinates and behavior. Wasp motion assist has been removed; old saved entries
-are ignored and cannot enable it.
+coordinates and behavior.
 
 Motion is estimated on a grayscale image up to 320 pixels wide with at most 160
 corners, sparse pyramidal Lucas–Kanade flow, forward/backward validation, and a

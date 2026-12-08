@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ArduCopter SITL (JSON physics) with the WASP FC's real parameters.
+"""ArduCopter SITL (JSON physics) with the drone FC's real parameters.
 
     sitl = Sitl(0, PhysicsConfig(stand_pitch_deg=45)).start()
     sitl.wait_ready(); sitl.arm()
@@ -88,7 +88,7 @@ def write_defaults(path, extra=None):
 class PilotRadio:
     """The pilot's transmitter: 16 channels to SITL's UDP RC input at 50 Hz.
 
-    Sticks follow the FC's RCMAP (TAER on the WASP FC: throttle is channel 1);
+    Sticks follow the FC's RCMAP (TAER on the drone's FC: throttle is channel 1);
     set_stick takes -1..1 for roll/pitch/yaw and 0..1 for throttle."""
 
     def __init__(self, port, params=None):
@@ -333,7 +333,7 @@ def smoke_case(instance, name, cfg, events=(), workroot=None):
         sitl.arm()
         st0, w0 = sitl.physics.state(), perf_counter()
         res["rest_tilt"] = round(st0["tilt"], 1)
-        # (a) WASP-style launch: full stick in ACRO (after ArduCopter's 2 s
+        # (a) Smoke test of the model: full stick in ACRO (after ArduCopter's 2 s
         # arming delay) until 0.6 s after liftoff, then STABILIZE with the
         # stick at mid, then ALT_HOLD.
         sleep(2.2)

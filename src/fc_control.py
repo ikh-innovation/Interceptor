@@ -7,9 +7,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter, sleep
-from wasp import WaspGuidance, interpolate_rotation
 from flight_logging import BatteryLog, FlightLogs
-from safedown import SafeDown
 
 try:
     from pymavlink import mavutil
@@ -947,11 +945,11 @@ class ArduPilotAcro(FcBackend):
         self._was_armed = None
         self._pilot_pwm = {}
         self._override_t = {}
-        self._idle_mode_ack = None
+        self._mode_cmd_ack = None
         self._mode_req = None
         self._imu = None
         self._ekf = None
-        self._home = self._gpos = self._gps = self._launch = None
+        self._home = self._gpos = self._gps = None
         self._gps_time_usec = None
         self._sensors = None
         self._armed_t = None
@@ -1247,7 +1245,6 @@ class ArduPilotAcro(FcBackend):
                    reversed=bool(int(rv)) if rv is not None else False,
                    dz=int(dzp) if dzp else 0,
                    from_fc=from_fc)
-        cfg["wasp_calibrated"] = mapping_read and None not in (mn, mx, tr, rv, dzp)
         src = "from FC" if from_fc else "DEFAULTS (param read failed!)"
         warn = "" if 1 <= cfg["chan"] <= 8 else "  [chan>8 cannot be overridden!]"
         if announce:
@@ -1352,7 +1349,7 @@ class ArduPilotAcro(FcBackend):
                     self._landed = (perf_counter(), int(msg.landed_state))
             elif t == "COMMAND_ACK" and msg.command == mavutil.mavlink.MAV_CMD_DO_SET_MODE:
                 with self._lock:
-                    self._idle_mode_ack = (perf_counter(), int(msg.result))
+                    self._mode_cmd_ack = (perf_counter(), int(msg.result))
             elif t == "COMMAND_ACK" and msg.command in (mavutil.mavlink.MAV_CMD_DO_AUX_FUNCTION,
                                                         mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM):
                 with self._lock:
@@ -1422,30 +1419,6 @@ class ArduPilotAcro(FcBackend):
                     cut = now - self.ATT_HISTORY_S
                     while self._att_hist and self._att_hist[0][0] < cut:
                         self._att_hist.pop(0)
-            elif t == "ADSB_VEHICLE":
-                self._rx_adsb(msg)
-
-    def _rx_adsb(self, msg):
-        cb = getattr(self, "adsb_callback", None)
-        if cb is None:
-            return
-        lat = msg.lat * 1e-7
-        lon = msg.lon * 1e-7
-        if lat == 0 and lon == 0:
-            return
-        alt_ft = msg.altitude / 1000.0 / 0.3048
-        hor = msg.hor_velocity
-        gs_kt = (hor / 100.0 * 1.943844) if hor and hor != 0xFFFF else None
-        hdg = msg.heading
-        track_deg = (hdg / 100.0) if hdg and hdg != 0xFFFF else None
-        cs = getattr(msg, "callsign", b"")
-        if isinstance(cs, bytes):
-            cs = cs.decode("ascii", "replace")
-        callsign = cs.strip("\x00").strip() or None
-        try:
-            cb(msg.ICAO_address, lat, lon, alt_ft, gs_kt, track_deg, callsign)
-        except Exception:
-            pass
 
     def _rx_seeker(self, t, msg):
         now = perf_counter()
@@ -1521,7 +1494,7 @@ class ArduPilotAcro(FcBackend):
         # RC_CHANNELS_RAW bypasses GCS overrides on ArduPilot, so this value
         # is always the physical receiver reading.  Any time the pilot pushes
         # their throttle past PILOT_THR_TAKEOVER_FRAC of full travel while
-        # WASP is driving, the latch fires and the mission releases.
+        # the app is flying, the latch fires and the mission hands over.
         if self._pilot_throttle_takeover:
             return
         cfg = self.rc.get("throttle")
@@ -1583,199 +1556,6 @@ class ArduPilotAcro(FcBackend):
                                    for a, b in zip(lo[1:], hi[1:]))
         return dict(roll=r, pitch=p, yaw=y, rollspeed=rs, pitchspeed=ps,
                     yawspeed=ys, age=perf_counter() - t)
-
-    def wasp_attitude(self, at_t=None):
-
-
-        now = perf_counter()
-        with self._lock:
-            hist = list(self._att_hist)
-        if not hist or not 0 <= now - hist[-1][0] <= 0.15:
-            return None
-        if not all(math.isfinite(v) for v in hist[-1]):
-            return None
-        if at_t is None:
-            at_t = hist[-1][0]
-        if not math.isfinite(at_t) or not 0 <= now - at_t <= 0.25:
-            return None
-        if at_t < hist[0][0] or at_t > hist[-1][0] + 0.05:
-            return None
-        sample = hist[-1]
-        mat = None
-        for lo, hi in zip(hist, hist[1:]):
-            if lo[0] <= at_t <= hi[0]:
-                if hi[0] - lo[0] > 0.10 or not all(math.isfinite(v) for v in (*lo, *hi)):
-                    return None
-                f = (at_t-lo[0]) / max(1e-9, hi[0]-lo[0])
-                angles = tuple(a + f*((b-a+math.pi) % (2*math.pi)-math.pi)
-                               for a, b in zip(lo[1:4], hi[1:4]))
-                sample = (at_t,) + angles + hi[4:]
-                mat = interpolate_rotation(lo[1:4], hi[1:4], f)
-                break
-        if not all(math.isfinite(v) for v in sample):
-            return None
-        att = dict(zip(("roll", "pitch", "yaw", "rollspeed", "pitchspeed", "yawspeed"), sample[1:]))
-        if mat is not None:
-            att["rotation"] = mat
-        return att
-
-    def wasp_ready(self):
-        if not self.armed or self.mode_name != "ACRO":
-            return "WASP needs ARMED + ACRO"
-        return self._wasp_checks()
-
-    def wasp_arm_ready(self):
-        """Why the app can't arm for a WASP launch now, or ""."""
-        if not self.linked:
-            return "no FC link"
-        if self.armed:
-            return "already armed"
-        if self.mode_name != "ACRO":
-            return f"FC in {self.mode_name}: mode switch DOWN (ACRO) to arm"
-        return self._wasp_checks()
-
-    def _wasp_checks(self):
-        if perf_counter() - getattr(self, "_heartbeat_t", -1e9) > 1.5:
-            return "no fresh FC heartbeat"
-        why = self.wasp_setup_error()
-        if why:
-            return why
-        if self.wasp_attitude() is None:
-            return "no fresh attitude for WASP"
-        # GPS / compass are NOT required to launch WASP.  The geofence arm
-        # path (mission.py) refuses arm when the fence is on without a GPS
-        # position, and only the fence-violation handler needs RTL.  The UI
-        # SAFEDOWN button lands in place and needs no position.
-        return ""
-
-    def wasp_setup_error(self):
-
-        if self.params.get("ACRO_TRAINER") != 0:
-            return "WASP needs ACRO_TRAINER=0 (no auto-level)"
-        for k in ("ACRO_RP_RATE", "ACRO_Y_RATE"):
-            v = self.params.get(k)
-            if v is None or not math.isfinite(v) or v <= 0:
-                return f"WASP needs a valid {k} read from the FC"
-        for k in ("ACRO_RP_EXPO", "ACRO_Y_EXPO"):
-            v = self.params.get(k)
-            if v is None or not 0 <= v <= 1:
-                return f"WASP needs a valid {k} read from the FC"
-        timeout = self.params.get("RC_OVERRIDE_TIME", 0)
-        if not 0 < timeout <= 1.0:
-            return "WASP needs 0 < RC_OVERRIDE_TIME <= 1 second"
-        block = int(self.params.get("FLTMODE_GCSBLOCK") or 0)
-        if block & (self.GCSBLOCK_STABILIZE | self.GCSBLOCK_ALT_HOLD):
-            return "SafeDown needs FLTMODE_GCSBLOCK to allow STABILIZE and ALT_HOLD"
-        # Jetson-failsafe: if the Jetson dies the FC must act on its own.
-        # Values: 1=RTL, 2=LAND, 3=SmartRTL, 4=SmartRTL-or-LAND, 5=TerminateLAND.
-        fs_gcs = int(self.params.get("FS_GCS_ENABLE") or 0)
-        if fs_gcs not in (1, 2, 3, 4, 5):
-            return ("WASP needs FS_GCS_ENABLE=1 (RTL) or 2 (LAND) so the FC "
-                    "catches a Jetson failure in flight and brings it down")
-        fs_timeout = self.params.get("FS_GCS_TIMEOUT")
-        if fs_timeout is not None and fs_timeout > 3.0:
-            return (f"FS_GCS_TIMEOUT={fs_timeout:g} s is too long; set it to "
-                    "2 s (ArduPilot minimum) for near-instant RTL on Jetson death")
-        if self.blockers:
-            return self.blockers[0]
-        channels = []
-        for axis in ("roll", "pitch", "yaw", "throttle"):
-            cfg = self.rc.get(axis, {})
-            if axis not in self.axes or not cfg.get("wasp_calibrated"):
-                return f"WASP needs calibrated {axis} control"
-            dz_limit = (cfg["max"]-cfg["min"] if axis == "throttle" else
-                        min(cfg["trim"]-cfg["min"], cfg["max"]-cfg["trim"]))
-            if not (1 <= cfg["chan"] <= 8 and cfg["min"] <= cfg["trim"] <= cfg["max"]
-                    and 0 <= cfg["dz"] < dz_limit):
-                return f"invalid {axis} RC calibration"
-            channels.append(cfg["chan"])
-        if len(set(channels)) != 4:
-            return "WASP RC axes must use distinct channels"
-        return ""
-
-    def wasp_pwm(self, rates, throttle):
-        if not all(math.isfinite(v) for v in (*rates, throttle)) or not 0 <= throttle <= 1:
-            raise ValueError("invalid WASP command")
-        sticks = []
-        for axis, rate in zip(("roll", "pitch", "yaw"), rates):
-            prefix = "ACRO_Y" if axis == "yaw" else "ACRO_RP"
-            target = min(1.0, abs(rate) / math.radians(self.params[prefix+"_RATE"]))
-            expo = self.params[prefix+"_EXPO"]
-            lo, hi = 0.0, 1.0
-            for _ in range(24):
-                mid = (lo+hi)/2
-                if (1-expo)*mid + expo*mid**3 < target:
-                    lo = mid
-                else:
-                    hi = mid
-            sticks.append(math.copysign((lo+hi)/2, rate) if rate else 0.0)
-        scale = max(1.0, math.hypot(*sticks[:2]))
-        sticks[:2] = [v/scale for v in sticks[:2]]
-        out = {a: self._exact_pwm(a, v) for a, v in zip(("roll", "pitch", "yaw"), sticks)}
-        cfg = self.rc["throttle"]
-
-        fraction = 1-throttle if cfg["reversed"] else throttle
-        out["throttle"] = round(cfg["min"] + fraction*(cfg["max"]-cfg["min"]))
-        return out
-
-    def wasp_flight_ready(self):
-        # Once WASP has launched only the pilot ends it: disarm, or a mode
-        # switch out of ACRO.  A late heartbeat or attitude sample must not
-        # drop the throttle back to a stick that is probably at the bottom.
-        if not self.armed:
-            return "disarmed"
-        if self.mode_name != "ACRO":
-            return f"pilot switched to {self.mode_name}"
-        return ""
-
-    def steer_wasp_pwm(self, pwm_by_axis, in_flight=False):
-        if self.wasp_flight_ready() if in_flight else self.wasp_ready():
-            return self.release()
-        return self._steer_calibrated_pwm(pwm_by_axis)
-
-    def idle_ready(self, allow_acro=False):
-        if not self.linked or not self.armed:
-            return "Idle needs FC link + armed"
-        if self.mode_name not in (("ACRO", "STABILIZE", "ALT_HOLD") if allow_acro else ("ALT_HOLD",)):
-            return "pilot changed mode"
-        if perf_counter()-getattr(self, "_heartbeat_t", -1e9) > 1.5:
-            return "no fresh FC heartbeat"
-        if self.wasp_attitude() is None or self.height(max_age=.5) is None:
-            return "Idle needs fresh attitude and height"
-        if self.blockers:
-            return self.blockers[0]
-        if not 0 < self.params.get("RC_OVERRIDE_TIME", 0) <= 1:
-            return "Idle needs RC_OVERRIDE_TIME <= 1 s"
-        channels = []
-        for axis in ("roll", "pitch", "yaw", "throttle"):
-            cfg = self.rc.get(axis, {})
-            if axis not in self.axes or not cfg.get("wasp_calibrated"):
-                return f"Idle needs calibrated {axis}"
-            values = [cfg.get(k, float("nan")) for k in ("min", "max", "trim", "dz", "chan")]
-            if not all(math.isfinite(v) for v in values):
-                return f"invalid {axis} RC calibration"
-            dz_limit = (cfg["max"]-cfg["min"] if axis == "throttle" else
-                        min(cfg["trim"]-cfg["min"], cfg["max"]-cfg["trim"]))
-            if not (1 <= cfg["chan"] <= 8 and cfg["min"] <= cfg["trim"] <= cfg["max"]
-                    and 0 <= cfg["dz"] < dz_limit):
-                return f"invalid {axis} RC calibration"
-            channels.append(cfg["chan"])
-        if len(set(channels)) != 4:
-            return "Idle needs distinct RC channels"
-        return ""
-
-    GCSBLOCK_STABILIZE, GCSBLOCK_ALT_HOLD = 1, 4
-    SAFEDOWN_MODES = ("ACRO", "STABILIZE", "ALT_HOLD", "LAND", "RTL")
-
-    def safedown_flight_ready(self):
-        # SafeDown keeps the sticks until it lands, the pilot moves the
-        # switch or disarms; safedown.py polices the mode itself, and a late
-        # sample must not drop it back to an unknown stick.
-        if not self.linked or not self.armed:
-            return "disarmed"
-        if self.mode_name not in self.SAFEDOWN_MODES:
-            return f"FC in {self.mode_name}"
-        return ""
 
     def request_mode(self, name, allow_disarmed=False):
         number = next((n for n, m in COPTER_MODES.items() if m == name), None)
@@ -1917,7 +1697,7 @@ class ArduPilotAcro(FcBackend):
     def mode_ack(self):
         """(mode, accepted, ack time) of the ACK to the latest mode request."""
         with self._lock:
-            req, ack = self._mode_req, self._idle_mode_ack
+            req, ack = self._mode_req, self._mode_cmd_ack
         if req is None or ack is None or ack[0] < req[0]:
             return None
         return req[1], ack[1] == mavutil.mavlink.MAV_RESULT_ACCEPTED, ack[0]
@@ -2038,8 +1818,6 @@ class ArduPilotAcro(FcBackend):
             return False
         return bool(e[1] & self.EKF_POS_HORIZ_ABS) and not e[1] & self.EKF_CONST_POS_MODE
 
-    SAFEDOWN_NEEDS_GPS = os.environ.get("WASP_REQUIRE_GPS", "1") != "0"
-
     def home(self):
         """(lat, lon) of the FC's home: where it was armed, on the stand."""
         with self._lock:
@@ -2056,47 +1834,6 @@ class ArduPilotAcro(FcBackend):
             g = self._gps
         return bool(g and perf_counter() - g[0] <= max_age and g[1] >= 3 and g[2] >= self.GPS_MIN_SATS)
 
-    def mark_launch(self):
-        """Keep where the drone is at GO: the GPS spot SafeDown flies back to."""
-        with self._lock:
-            g, p = self._gps, self._gpos
-        if not self.gps_fix_ok():
-            self._launch = None
-            return False
-        # The EKF's altitude (barometric) beats the receiver's own.
-        alt = p[3] if p and perf_counter() - p[0] <= 2.0 else g[5]
-        self._launch = (g[3], g[4], alt)
-        return True
-
-    def launch_point(self):
-        return None if self._launch is None else self._launch[:2]
-
-    def set_home_to_launch(self):
-        """Make the FC's home the GPS spot kept at GO, so RTL lands there."""
-        if self._launch is None:
-            return False
-        home = self.home()
-        if home is not None and _metres(home, self._launch[:2]) < 1.0:
-            return True
-        lat, lon, alt = self._launch
-        try:
-            self.master.mav.command_int_send(
-                self.master.target_system, self.master.target_component,
-                mavutil.mavlink.MAV_FRAME_GLOBAL, mavutil.mavlink.MAV_CMD_DO_SET_HOME, 0, 0,
-                0, 0, 0, 0, int(round(lat*1e7)), int(round(lon*1e7)), float(alt))
-            return True
-        except Exception:
-            return False
-
-    def home_distance(self, max_age=2.0):
-        """Metres from the launch point (else home), or None without a fresh GPS position."""
-        home = self.launch_point() or self.home()
-        with self._lock:
-            g = self._gpos
-        if home is None or g is None or perf_counter() - g[0] > max_age or not self.position_ok():
-            return None
-        return _metres(home, g[1:3])
-
     def landed_state(self, max_age=2.0):
         with self._lock:
             ls = self._landed
@@ -2104,101 +1841,16 @@ class ArduPilotAcro(FcBackend):
             return None
         return ls[1]
 
-    def idle_request_alt_hold(self):
-        if not self.linked or not self.armed:
-            return False
-        with self._lock:
-            self._idle_mode_ack = None
-        if self.mode_name == "ALT_HOLD":
-            return True
-        return self.request_mode("ALT_HOLD")
-
-    def idle_pwm(self, yaw_dps, climb_mps):
-        if not all(math.isfinite(v) for v in (yaw_dps, climb_mps)):
-            raise ValueError("invalid Idle control")
-        yaw = math.radians(yaw_dps)/(self.pilot_yaw_rate or math.radians(202.5))
-        limit = self.max_climb_mps if climb_mps >= 0 else self.max_descent_mps
-        throttle = climb_mps/max(.1, limit or 2.5)
-        return {axis: self._exact_pwm(axis, value) for axis, value in
-                (("roll", 0.0), ("pitch", 0.0), ("yaw", yaw), ("throttle", throttle))}
-
-    def steer_idle_pwm(self, pwm_by_axis, allow_acro=False):
-        if self.idle_ready(allow_acro):
-            return self.release()
-        return self._steer_calibrated_pwm(pwm_by_axis)
-
-    def seek_attack_ready(self):
-        """SEEK's ALT_HOLD attack may drive the sticks: armed, ALT_HOLD (GUIDED for
-        the moment of the switch, where the FC ignores them), fresh attitude."""
-        if not self.linked or not self.armed:
-            return "the attack needs FC link + armed"
-        if self.mode_name not in ("ALT_HOLD", "GUIDED"):
-            return f"FC in {self.mode_name}: the attack flies ALT_HOLD"
-        if perf_counter() - getattr(self, "_heartbeat_t", -1e9) > 1.5:
-            return "no fresh FC heartbeat"
-        if self.wasp_attitude() is None:
-            return "no fresh attitude for the attack"
-        return ""
-
-    def steer_attack_pwm(self, pwm_by_axis):
-        if self.seek_attack_ready():
-            return self.release()
-        return self._steer_calibrated_pwm(pwm_by_axis)
-
-    def steer_safedown_pwm(self, pwm_by_axis):
-        if self.safedown_flight_ready():
-            return self.release()
-        return self._steer_calibrated_pwm(pwm_by_axis)
-
     # Pilot-throttle takeover: 0.70 means the pilot must push their stick
     # clearly above mid (stock ArduPilot cuts motors below ~0.15 and hovers
     # around 0.50, so 0.70 is a deliberate "I want control" input).
     PILOT_THR_TAKEOVER_FRAC = 0.70
-
-    def _steer_calibrated_pwm(self, pwm_by_axis):
-        chans = [0] * 8
-        sent = {}
-        for axis in ("roll", "pitch", "yaw", "throttle"):
-            cfg = self.rc[axis]
-            pwm = pwm_by_axis.get(axis)
-            if pwm is None or not math.isfinite(pwm) or not cfg["min"] <= pwm <= cfg["max"]:
-                return self.release()
-            chans[cfg["chan"]-1] = int(pwm)
-            sent[cfg["chan"]] = int(pwm)
-        return self._commit_override(chans, sent)
 
     def pilot_throttle_wants_takeover(self):
         """Latched True once RC_CHANNELS_RAW (bypasses override) reports the
         pilot's throttle stick above PILOT_THR_TAKEOVER_FRAC of full travel.
         Resets on fresh arm."""
         return self._pilot_throttle_takeover
-
-    def reset_pilot_throttle_takeover(self):
-        self._pilot_throttle_takeover = False
-
-    def ensure_rc_channels_raw(self):
-        """If RC_CHANNELS_RAW has never arrived, aggressively request it."""
-        now = perf_counter()
-        if self._rcraw_count > 0 or now - self._rcraw_request_t < 0.2:
-            return
-        self._rcraw_request_t = now
-        try:
-            self.master.mav.command_long_send(
-                self.master.target_system, self.master.target_component,
-                mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE, 0,
-                mavutil.mavlink.MAVLINK_MSG_ID_RC_CHANNELS_RAW,
-                0, 0, 0, 0, 0, 0)
-        except Exception:
-            pass
-        if self._rcraw_count == 0 and now - self._rcraw_request_t < 3.0:
-            try:
-                self.master.mav.command_long_send(
-                    self.master.target_system, self.master.target_component,
-                    mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
-                    mavutil.mavlink.MAVLINK_MSG_ID_RC_CHANNELS_RAW,
-                    50000, 0, 0, 0, 0, 0)
-            except Exception:
-                pass
 
     def commit(self):
         with self._lock:
@@ -2931,7 +2583,6 @@ class AcroCommander:
         self.transport = transport
         self.axes = tuple(axes)
         self.law = law or ControlLaw()
-        self.wasp_guidance = WaspGuidance()
         self.camera_mount_deg = float(os.environ.get("CAMERA_MOUNT_DEG",
                                       math.degrees(getattr(self.law, "cam_tilt", math.pi/6))))
         self.steer_modes = frozenset(steer_modes or RATE_MODES)
@@ -3167,25 +2818,6 @@ class AcroCommander:
         self._tx.start()
 
     def compute(self, err_x, err_y, state, fw, fh, bbox=None, capture_t=None):
-        attack = self.mission is not None and getattr(getattr(self.mission, "seek_attack", None), "active", False)
-        if self.mission is not None and (self.mission.wasp.enabled or attack):
-            cmd = self.law.neutral()
-            if state == "SEARCH":
-                self.wasp_guidance.reset()
-                return cmd
-            b = self.backend
-            att = b.wasp_attitude(at_t=capture_t) if isinstance(b, ArduPilotAcro) else None
-            if att is None or capture_t is None:
-                self.wasp_guidance.reset()
-                return cmd
-            try:
-                cmd.update(self.wasp_guidance.observe(
-                    err_x, err_y, fw, fh, self.law._tan_h, self.law._tan_v,
-                    att, capture_t, self.mission.wasp.params["camera_roll"]))
-                cmd["camera_roll"] = self.mission.wasp.params["camera_roll"]
-            except (ValueError, TypeError, KeyError, ZeroDivisionError):
-                self.wasp_guidance.reset()
-            return cmd
         if state == "SEARCH":
             return self.law.neutral()
 
@@ -3248,15 +2880,7 @@ class AcroCommander:
                 try:
                     self._mission_tx(now)
                 except Exception as exc:
-                    # A dead TX thread lets the overrides lapse mid-launch, so
-                    # keep repeating the last WASP output until the pilot ends it.
                     print(f"[CTRL] mission cycle failed: {exc!r}", flush=True)
-                    if (self.mission.wasp.started is not None and self._mission_out
-                            and self.linked):
-                        try:
-                            self.backend.steer_wasp_pwm(self._mission_out, in_flight=True)
-                        except Exception:
-                            pass
                 next_t += period
                 dt = next_t - perf_counter()
                 if dt > 0:
@@ -3311,37 +2935,9 @@ class AcroCommander:
 
     def _build_mission(self):
         import mission as _mission_mod
-        b = self.backend
-        _bs = os.environ.get("MISSION_BLEND_S", "").strip()
-        if _bs:
-            _mission_mod.Mission.BLEND_S = max(0.0, float(_bs))
         self.mission = _mission_mod.Mission(
-            self, min_conf=self._mission_cfg["min_conf"],
-            ceiling_m=self._mission_cfg["ceiling_m"],
-            accel_z=getattr(b, "accel_z", 2.5) or 2.5,
-            jerk_z=getattr(b, "jerk_z", 5.0) or 5.0,
-            log=lambda m: None, idle_path=_mission_mod.IDLE_FILE, wasp_path=_mission_mod.WASP_FILE,
-            auto_path=_mission_mod.AUTO_FILE, levels_path=_mission_mod.LEVELS_FILE,
-            flight_path=_mission_mod.FLIGHT_FILE, fence_path=_mission_mod.FENCE_FILE,
-            seeker_path=_mission_mod.SEEKER_FILE)
-        _saved = _mission_mod.load_auto_params(self.mission)
-        _lv = _mission_mod.load_levels(self.mission)
-        _mission_mod.load_idle_settings(self.mission)
-        _mission_mod.load_flight_settings(self.mission)
-
-
-
-
-
-
-
-
-
-
-
-        for line in self.mission_checklist():
-            pass
-
+            self, min_conf=self._mission_cfg["min_conf"], log=lambda m: None,
+            fence_path=_mission_mod.FENCE_FILE, seeker_path=_mission_mod.SEEKER_FILE)
 
     _INVERT = {"roll": "invert_roll", "pitch": "invert_pitch",
                "yaw": "invert_yaw", "throttle": "invert_throttle"}
@@ -3382,196 +2978,46 @@ class AcroCommander:
     def ai_pwm(self, cmd):
         return self.backend.ai_pwm(cmd)
 
-    def wasp_pwm(self, rates, throttle):
-        rates = tuple(-v if getattr(self.law, self._INVERT[a], False) else v
-                      for a, v in zip(("roll", "pitch", "yaw"), rates))
-        return self.backend.wasp_pwm(rates, throttle)
-
-    def idle_pwm(self, yaw_dps, climb_mps):
-        if not isinstance(self.backend, ArduPilotAcro):
-            raise ValueError("Idle requires ArduPilot MAVLink")
-        return self.backend.idle_pwm(yaw_dps, climb_mps)
-
-    def idle_request_alt_hold(self):
-        return isinstance(self.backend, ArduPilotAcro) and self.backend.idle_request_alt_hold()
-
     def request_mode(self, name):
         return isinstance(self.backend, ArduPilotAcro) and self.backend.request_mode(name)
-
-    def lean_pwm(self, roll_deg, pitch_deg):
-        """Roll / pitch sticks for these lean angles in an angle mode
-        (STABILIZE, ALT_HOLD, LAND); positive pitch is nose up."""
-        return dict(roll=self.phys_to_pwm("roll", roll_deg), pitch=self.phys_to_pwm("pitch", pitch_deg))
 
     def request_disarm(self, force=False):
         return isinstance(self.backend, ArduPilotAcro) and self.backend.request_disarm(force)
 
-    def mark_launch(self):
-        return isinstance(self.backend, ArduPilotAcro) and self.backend.mark_launch()
-
     def request_arm(self):
         return isinstance(self.backend, ArduPilotAcro) and self.backend.request_arm()
 
-    def wasp_arm_ready(self):
-        if not isinstance(self.backend, ArduPilotAcro):
-            return "WASP requires ArduPilot MAVLink"
-        return self.backend.wasp_arm_ready()
-
-    def set_home_to_launch(self):
-        return isinstance(self.backend, ArduPilotAcro) and self.backend.set_home_to_launch()
-
-    @property
-    def hover_thrust(self):
-        return getattr(self.backend, "hover_thrust", None)
-
-    def set_hover_thrust(self, value):
-        """MOT_THST_HOVER, so the middle of the throttle stick holds this weight.
-        The local copy updates when the FC echoes the parameter."""
-        b = self.backend
-        if not isinstance(b, ArduPilotAcro) or not hasattr(b, "set_param"):
-            return False
-        return bool(b.set_param("MOT_THST_HOVER", float(value)))
-
     def _mission_gate(self):
-        b = self.backend
         if not self.linked:
             return False, "no FC link"
-        if self.require_armed and not b.armed:
+        if self.require_armed and not self.backend.armed:
             return False, "disarmed"
-        wasp = self.mission is not None and self.mission.wasp.enabled
-        idle = self.mission is not None and (self.mission.idle.active or self.mission.safedown.active)
-        if self.mission is not None and self.mission.safedown.active:
-            if not isinstance(b, ArduPilotAcro):
-                return False, "SafeDown requires ArduPilot MAVLink"
-            why = b.safedown_flight_ready()
-            if why:
-                return False, why
-        elif idle:
-            if not isinstance(b, ArduPilotAcro):
-                return False, "Idle requires ArduPilot MAVLink"
-            why = b.idle_ready(allow_acro=not self.mission.idle.confirmed)
-            if why:
-                return False, why
-        elif wasp:
-            if not isinstance(b, ArduPilotAcro):
-                return False, "WASP requires ArduPilot MAVLink"
-            if self.mission.wasp.started is not None:
-                why = b.wasp_flight_ready()
-                if why:
-                    return False, why
-                switch = b.pilot_mode_switch()
-                if switch and switch[1] and switch[1] != "ACRO":
-                    return False, f"pilot switched to {switch[1]}"
-            else:
-                if not self.mission.wasp.camera_confirmed or self.mission.camera_mount_deg != 90:
-                    return False, "confirm camera fixed at 90 degrees in PARAMETERS > WASP"
-                why = b.wasp_ready()
-                if why:
-                    return False, why
-        elif self.mission is not None and getattr(getattr(self.mission, "seek_attack", None), "active", False):
-            if not isinstance(b, ArduPilotAcro):
-                return False, "the SEEK attack requires ArduPilot MAVLink"
-            why = b.seek_attack_ready()
-            if why:
-                return False, why
-        elif self.mission is not None and (abs(self.mission.camera_mount_deg - 30) > 0.1
-                or abs(math.degrees(getattr(self.law, "cam_tilt", math.pi/6)) - 30) > 0.1):
-            return False, ("AUTO / SEMI-AUTO hover tracking was built for a 30 degree camera and is not "
-                           "available with the fixed 90 degree camera: use SEEK or WASP")
-        elif b.mode_name != "ALT_HOLD":
-            return False, f"FC in {b.mode_name}, not ALT_HOLD"
-        if not wasp and not idle and self.mission_require_airborne and hasattr(b, "airborne"):
-            air, how = b.airborne()
-            if not air:
-                return False, f"on the ground ({how})"
-        if self.commit_chan:
-            c = b.commit()
-            if c is None:
-                return False, "commit channel not read yet"
-            if c < max(self.commit_abort_below, 1e-6):
-                return False, f"commit switch down ({c:.2f})"
         return True, ""
 
     def _mission_tx(self, now):
         ok, why = self._mission_gate()
         self._mission_why = why
         b = self.backend
-        if isinstance(b, ArduPilotAcro) and self.mission.wasp.started is not None:
-            b.ensure_rc_channels_raw()
-        h = b.height(max_age=.5) if isinstance(b, ArduPilotAcro) else b.height() if hasattr(b, "height") else None
+        mav = isinstance(b, ArduPilotAcro)
+        h = b.height(max_age=.5) if mav else b.height() if hasattr(b, "height") else None
         with self._lock:
             cmd = dict(self._cmd)
             off = self._target_off
             det_t, det_conf = self._det_t, self._det_conf
-        ai_t = det_t if det_t is not None else -1e9
-        fresh = (now - ai_t) <= self.target_timeout and off is not None
-        idle_why = b.idle_ready(allow_acro=True) if isinstance(b, ArduPilotAcro) else "Idle requires MAVLink"
-        idle_ack = b._idle_mode_ack if isinstance(b, ArduPilotAcro) else None
-        # Takeover is now driven purely by the pilot's throttle stick: the
-        # peek mechanism in ArduPilotAcro samples the raw stick periodically,
-        # and `pilot_throttle_wants_takeover` latches True once it crosses
-        # the near-max threshold.  The pilot stays in ACRO throughout.
-        switch = b.pilot_mode_switch() if isinstance(b, ArduPilotAcro) else None
-        mav = isinstance(b, ArduPilotAcro)
-        pilot_safedown = False
-        pilot_catch = False
-        catch_takeover = False
-        takeover = bool(mav and b.linked and b.armed
-                        and self.mission.wasp.enabled
-                        and self.mission.wasp.started is not None
-                        and b.pilot_throttle_wants_takeover())
-        safedown_ok = bool(mav and self.mission.wasp.enabled and not b.safedown_flight_ready())
-        ctx = dict(gate_ok=ok, gate_why=why, pilot_takeover=takeover, pilot_safedown=pilot_safedown,
-                   pilot_catch=pilot_catch, catch_takeover=catch_takeover,
-                   safedown_ok=safedown_ok,
-                   mode_switch=None if switch is None else switch[0],
-                   mode_switch_mode=None if switch is None else switch[1],
-                   mode_ack=b.mode_ack() if mav else None,
-                   fc_mode_t=getattr(b, "_heartbeat_t", None) if mav else None,
-                   landed_state=b.landed_state() if mav else None,
-                   accel=b.body_accel() if mav else None,
-                   baro_climb=b.baro_climb() if mav else None,
-                   vel_ned=b.ned_velocity() if mav else None,
-                   position_ok=b.position_ok() if mav else False,
-                   home_ok=bool(mav and (b.launch_point() is not None or b.home() is not None)),
-                   home_m=b.home_distance() if mav else None,
+        ctx = dict(gate_ok=ok, gate_why=why, fc_mode=b.mode_name,
                    position=b.position() if mav else None,
-                   armed_s=b.armed_s() if mav else None,
-                   arm_ack=b.arm_ack() if mav else None,
-                   att=((b.wasp_attitude() if mav else b.attitude())
-                        if ok or takeover or safedown_ok else None),
-                   height=None if h is None else h[0],
-                   climb=None if h is None else h[1],
-                   ai_cmd=cmd if fresh else None,
-                   ai_t=ai_t if fresh else None,
-                   det_t=det_t, det_conf=det_conf,
-                   fc_mode=b.mode_name,
-                   airborne=b.airborne()[0] if isinstance(b, ArduPilotAcro) else False,
-                   idle_ok=not idle_why, idle_why=idle_why,
-                   idle_mode_denied=bool(self.mission.idle.active and not self.mission.idle.confirmed
-                       and idle_ack and idle_ack[0] >= self.mission.idle.started
-                       and idle_ack[1] not in (mavutil.mavlink.MAV_RESULT_ACCEPTED, mavutil.mavlink.MAV_RESULT_IN_PROGRESS)))
-        out = self.mission.cycle(now, ctx)
-        if out:
-            if self.mission.safedown.active:
-                written = b.steer_safedown_pwm(out)
-            elif self.mission.idle.active:
-                written = b.steer_idle_pwm(out, allow_acro=not self.mission.idle.confirmed)
-            elif getattr(getattr(self.mission, "seek_attack", None), "active", False):
-                written = b.steer_attack_pwm(out)
-            else:
-                written = (b.steer_wasp_pwm(out, in_flight=self.mission.wasp.started is not None)
-                           if self.mission.wasp.enabled else b.steer_pwm(out))
-        else:
-            written = b.release() if self.linked else False
-        self._mission_out = dict(out)
-        self._steering = bool(out)
+                   det_t=det_t, det_conf=det_conf)
+        self.mission.cycle(now, ctx)
+        # The Seeker missions fly GUIDED by MAVLink commands: no stick overrides.
+        written = b.release() if self.linked else False
+        self._mission_out = {}
+        self._steering = False
         self._rate_mode_ok = ok
         if self.linked and (now - self._last_stt) >= (1.0 / self.statustext_hz):
             self._last_stt = now
-            b.statustext(f"WASP {self.mission.phase} "
+            b.statustext(f"SEEKER {self.mission.phase} "
                          + (f"h{h[0]:.1f}" if h else ""))
-        self._log_row(now, cmd, off, bool(out), written)
+        self._log_row(now, cmd, off, False, written)
 
     def mission_checklist(self):
         p = getattr(self.backend, "params", {}) or {}
@@ -3639,20 +3085,13 @@ class AcroCommander:
                   gate_why=self._mission_why)
         if self.mission is not None:
             st.update(self.mission.snapshot(now))
-            st["wasp_setup_why"] = (b.wasp_setup_error() if isinstance(b, ArduPilotAcro)
-                                    else "WASP requires ArduPilot MAVLink")
-            st["wasp_attitude_fresh"] = bool(isinstance(b, ArduPilotAcro)
-                                            and b.wasp_attitude() is not None)
             mav = isinstance(b, ArduPilotAcro)
-            st["wasp_arm_why"] = b.wasp_arm_ready() if mav else "WASP requires ArduPilot MAVLink"
-            armed_s = b.armed_s() if mav else None
-            st["armed_s"] = None if armed_s is None else round(armed_s, 2)
             st["gps"] = b.gps_status() if mav else dict(fix=0, sats=0, ok=False)
             st["compass_ok"] = bool(mav and b.compass_ok())
             st["position_ok"] = bool(mav and b.position_ok())
             pos = b.position() if mav else None
             st["position"] = None if pos is None else [round(pos[0], 7), round(pos[1], 7)]
-            lp = (b.launch_point() or b.home()) if mav else None
+            lp = b.home() if mav else None
             st["home"] = None if lp is None else [round(lp[0], 7), round(lp[1], 7)]
             tel = b.telemetry() if mav else {}
             st["battery"] = dict(v=None if tel.get("battery_v") is None else round(tel["battery_v"], 2),
@@ -3671,9 +3110,6 @@ class AcroCommander:
             det_t, conf = self._det_t, self._det_conf
             cmd = dict(self._cmd)
             fresh = (now - self._last_target_t) <= self.target_timeout
-        if self.mission is not None and self.mission.wasp.enabled:
-            fresh = (bool(cmd.get("wasp")) and bool(cmd.get("have_att"))
-                     and 0 <= now - cmd.get("capture_t", -1e9) <= 0.25)
         st["det_age_s"] = None if det_t is None else round(now - det_t, 2)
         st["det_conf"] = None if conf is None else round(conf, 2)
         st["target_fresh"] = bool(fresh)
@@ -3748,17 +3184,17 @@ class AcroCommander:
 
     def _status_text(self, cmd, off, steer):
         if off is None:
-            return f"WASP idle {self.mode_name[:10]}"
+            return f"SEEKER idle {self.mode_name[:10]}"
         tag = ("TERM" if steer and cmd.get("terminal")
                else "DRV" if steer
                else "ABORT" if self._commit_aborted or self._engage_timed_out
                else "PILOT" if not self._rate_mode_ok
                else "ARM?" if not self.armed else "off")
         if self.is_intercept:
-            return (f"WASP {tag} b{cmd.get('bank_deg', 0.0):+.0f} "
+            return (f"SEEKER {tag} b{cmd.get('bank_deg', 0.0):+.0f} "
                     f"l{cmd.get('lean_deg', 0.0):+.0f} "
                     f"c{cmd.get('climb_mps', 0.0):+.1f}")
-        return (f"WASP {tag} e{off[0]:+d},{off[1]:+d} "
+        return (f"SEEKER {tag} e{off[0]:+d},{off[1]:+d} "
                 f"y{cmd['yaw_stick']:+.2f} p{cmd['pitch_stick']:+.2f}")
 
     def close(self):
@@ -3878,16 +3314,11 @@ class AcroCommander:
 
     def _flight_log_state(self, now):
         m = self.mission
-        w = m.wasp.progress(now)
-        idle = m.idle.snapshot()
         with self._lock:
             det_t, confidence = self._det_t, self._det_conf
             context = dict(self.log_context)
-            cmd = dict(self._cmd)
-        timeout = .25 if m.wasp.enabled else m.TARGET_FRESH_S
-        fresh = (det_t is not None and 0 <= now-det_t <= timeout
+        fresh = (det_t is not None and 0 <= now-det_t <= m.TARGET_FRESH_S
                  and confidence is not None and confidence >= m.min_conf)
-        rates = m.wasp._rates if m.phase == "WASP_FLIGHT" else (None, None, None)
         sr = m.seeker.run
         tel = {}
         b = self.backend
@@ -3897,46 +3328,21 @@ class AcroCommander:
             except Exception:
                 tel = {}
         pos = tel.get("position")
-        lat = pos[0] if pos else None
-        lon = pos[1] if pos else None
-        det_dist = None
-        if sr and pos is not None:
-            try:
-                tgt = sr.get("cue")
-                if tgt and tgt.get("lat") is not None:
-                    dlat = math.radians(tgt["lat"] - pos[0])
-                    dlon = math.radians(tgt["lon"] - pos[1])
-                    a = (math.sin(dlat/2)**2
-                         + math.cos(math.radians(pos[0])) * math.cos(math.radians(tgt["lat"]))
-                         * math.sin(dlon/2)**2)
-                    det_dist = 6371000.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
-            except Exception:
-                det_dist = None
         return dict(t_s=round(now-self._t0, 3), phase=m.phase,
                     armed=self.armed, linked=self.linked,
-                    wasp_enabled=m.wasp.enabled, auto_run=m.auto_run,
                     seeker_active=sr is not None,
                     seeker_mission=sr["id"] if sr else "",
-                    seeker_phase=sr.get("seek", "") if sr else "",
+                    seeker_state=sr.get("state", "") if sr else "",
                     fc_mode=self.mode_name,
-                    gps_lat=None if lat is None else round(lat, 7),
-                    gps_lon=None if lon is None else round(lon, 7),
+                    gps_lat=None if pos is None else round(pos[0], 7),
+                    gps_lon=None if pos is None else round(pos[1], 7),
                     rel_alt_m=None if tel.get("rel_alt") is None else round(tel["rel_alt"], 2),
                     heading_deg=None if tel.get("heading") is None else round(tel["heading"], 1),
                     ground_speed_mps=None if tel.get("gs") is None else round(tel["gs"], 2),
                     battery_v=tel.get("battery_v"),
                     battery_pct=tel.get("battery_pct"),
                     det_confidence=None if confidence is None else round(confidence, 3),
-                    det_distance_m=None if det_dist is None else round(det_dist, 1),
-                    idle_limit_s=m.idle_s,
-                    idle_stage=("SAFEDOWN_" + m.safedown.stage) if m.safedown.active else idle["stage"],
-                    idle_height_target_m=idle["height_m"],
-                    idle_heading_target_deg=idle["heading_deg"],
-                    detection_fresh=int(fresh), wasp_stage=w["stage"] if m.wasp.enabled else "",
-                    wasp_steering_blend=w["steering_blend"] if m.wasp.enabled else "",
-                    wasp_target_acquired=int(w["target_acquired"]) if m.wasp.enabled else "",
-                    **{f"cmd_{axis}_rate_dps": None if rate is None else round(math.degrees(rate), 3)
-                       for axis, rate in zip(("roll", "pitch", "yaw"), rates)},
+                    detection_fresh=int(fresh),
                     cam_fps=context.get("cam_fps"), processing_fps=context.get("processing_fps"),
                     mission_event=m.event, mission_event_t=m.event_t,
                     gate_reason=self._mission_why)

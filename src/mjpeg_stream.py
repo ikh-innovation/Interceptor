@@ -27,17 +27,15 @@ def _load_page():
     try:
         return _UI_FILE.read_bytes()
     except OSError as exc:
-        return (f"<h1>WASP</h1><p>UI file missing: {_UI_FILE} ({exc})</p>"
+        return (f"<h1>SEEKER</h1><p>UI file missing: {_UI_FILE} ({exc})</p>"
                 ).encode("utf-8")
 
 
 
 class MJPEGServer:
 
-    CONTROL_KEYS = ("hold", "release", "step", "engage", "lvl", "mode", "lock", "auto", "autoen", "autop", "autoreset",
-                    "sky", "follow", "cam", "engine", "stabilization", "def", "waspen", "waspp", "mount", "flightmode", "idles", "testmode", "testtarget",
-                    "arm", "fence", "msn")
-    ALL_KEYS = CONTROL_KEYS + ("abort", "safedown")
+    CONTROL_KEYS = ("mode", "sky", "follow", "cam", "engine", "stabilization", "def", "fence", "msn")
+    ALL_KEYS = CONTROL_KEYS + ("abort",)
     LEASE_S = 2.0
 
     def __init__(self, port: int = 8080, quality: int = 70,
@@ -545,7 +543,7 @@ if __name__ == "__main__":
             img = np.zeros((480, 640, 3), np.uint8)
             x = (i * 4) % 640
             cv2.rectangle(img, (x, 0), (x + 40, 480), (0, 200, 255), -1)
-            cv2.putText(img, "WASP stream test  frame %d" % i, (12, 40),
+            cv2.putText(img, "SEEKER stream test  frame %d" % i, (12, 40),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
             srv.publish(img)
             i += 1

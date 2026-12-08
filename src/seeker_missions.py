@@ -24,17 +24,15 @@ import csv
 import json
 import math
 import os
-import socket
 import threading
 from datetime import datetime, timezone
 
-from asterix_cue import AsterixCue, rfd_json, rfd_msg_line
 
 EARTH_R = 6371000.0
 
 GROUND = ("M1", "M2")
 FAILSAFE_MODES = ("RTL", "LAND", "SMART_RTL", "AUTO_RTL")
-FENCED = ("M6", "SEEK")         # only these use the geofence; the other missions ignore it completely
+FENCED = ("M6",)               # only M6 uses the geofence; the other missions ignore it completely
 HOVER_MODE = "BRAKE"            # holds position and ignores the sticks (LOITER would follow a low throttle down)
 ABORT_MODES = {"HOVER": HOVER_MODE, "RTL": "RTL", "LAND": "LAND"}
 BATT_FS_MODES = {1: "LAND", 2: "RTL", 3: "SMART_RTL", 4: "SMART_RTL"}
@@ -101,18 +99,7 @@ CATALOG = [
                  _num("angle", "Line angle (90 = only up)", "°", 45, 0, 90),
                  _num("dist", "Line length", "m", 50, 0, 2000, 10)]),
 ]
-# The Seeker's own job (not a test): fly the ASTERIX cue in GUIDED at the FC's
-# top speed until the camera sees the target, then ALT_HOLD and the AI.
-SEEK = dict(id="SEEK", name="Seek the ASTERIX target", short="Fly to the cue, the AI takes over on sight",
-            params=[_num("speed", "Speed (FC max ≈ WPNAV_SPEED)", "m/s", 20, 2, 25, 0.5),
-                    _num("below", "Fly this far below the target", "m", 10, 0, 100),
-                    _num("standoff", "Stop short of the target (0 = follow directly)", "m", 0, 0, 1000, 5),
-                    _num("min_alt", "Minimum height", "m", 20, 5, 500),
-                    _num("cruise_alt", "Height when the track has none", "m", 40, 5, 500),
-                    _num("det_s", "Camera lock before ENGAGE", "s", 0.5, 0, 5, 0.1),
-                    _num("det_range", "Max distance for detection to count", "m", 150, 50, 2000, 10)])
-# ENGAGE hands over to WASP with WASP's own settings (PARAMETERS > WASP), not SEEK's.
-BY_ID = {m["id"]: m for m in CATALOG + [SEEK]}
+BY_ID = {m["id"]: m for m in CATALOG}
 
 
 class MissionFail(Exception):
@@ -203,18 +190,6 @@ def describe(mid, p, lim):
                         "Press RESTART APP: the whole app goes down in flight",
                         "App down: the FC must fly home by itself (RTL)",
                         "App back: the FC setting restored, it lands at the take-off point"]
-    if mid == "SEEK":
-        return ["Pre-flight checks", "GUIDED + ARM", "Wait 3 s", "Take off to 5 m",
-                        f"Climb and turn to the ASTERIX target, follow it at {_fmt(p['speed'])} m/s, "
-                        f"{_fmt(p['below'])} m under it"
-                        + (f", {_fmt(p['standoff'])} m short, nose on it "
-                           "(a new target on the feed: asks to switch)"
-                           if p["standoff"] > 0 else
-                           ", directly underneath (a new target on the feed: asks to switch)"),
-                        f"Camera on the target {_fmt(p['det_s'])} s → AUTO ENGAGE: "
-                         "ATTACK in ALT_HOLD: climb into it, leaning toward it; then hover and RTL. "
-                         "ABORT or the geofence: RTL. "
-                         "Pilot takeover: ACRO + throttle + CH8"]
     return []
 
 
@@ -249,7 +224,7 @@ def summary(mid, p, lim):
 def profile(mid, p, lim):
     """The planned flight seen from the side, [[metres from home, height], ...],
     and marks on it, for the mission screen's picture."""
-    if mid in ("M1", "M2", "SEEK") or mid not in BY_ID:
+    if mid in ("M1", "M2") or mid not in BY_ID:
         return [], []
     top = lim["alt_limit"]
     if mid == "M3":
@@ -340,7 +315,7 @@ class SeekerMissions:
         for x in LIMITS:
             self._apply(self.lim, x, saved.get("limits", {}).get(x["k"]))
         for m in BY_ID.values():
-            if m["id"] != "SEEK" and saved.get("version", 1) < self.VERSION:
+            if saved.get("version", 1) < self.VERSION:
                 continue            # mission settings from before the M1-M7 rework: start from the new defaults
             for x in m["params"]:
                 self._apply(self.params[m["id"]], x, saved.get(m["id"], {}).get(x["k"]))
@@ -350,18 +325,7 @@ class SeekerMissions:
         self.dead = False            # restarting: this app sends nothing more
         self.restore = {k: float(v) for k, v in (saved.get("restore") or {}).items()
                         if isinstance(v, (int, float))}
-        cue = saved.get("cue") if isinstance(saved.get("cue"), dict) else {}
-        try:
-            port = int(cue.get("port", os.environ.get("ASTERIX_UDP_PORT", 8600)))
-        except (TypeError, ValueError):
-            port = 8600
-        self.cue = AsterixCue(port, cue.get("mcast", os.environ.get("ASTERIX_MCAST", "")),
-                              cue.get("iface", os.environ.get("ASTERIX_IFACE", "0.0.0.0")))
-        self.handover = None
-        self.seek_pre = []
         self.ctx = {}
-        self._cue_started = False
-        self._offer_n = 0
         self._asked_batt = False
         self.viewing = None
         self.sim = False
@@ -391,8 +355,7 @@ class SeekerMissions:
     def _save(self):
         if not self.path:
             return True
-        d = dict(version=self.VERSION, limits=self.lim, restore=self.restore, resume=self.resume,
-                 cue=dict(port=self.cue.port, mcast=self.cue.mcast, iface=self.cue.iface), **self.params)
+        d = dict(version=self.VERSION, limits=self.lim, restore=self.restore, resume=self.resume, **self.params)
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             tmp = self.path + ".tmp"
@@ -427,8 +390,7 @@ class SeekerMissions:
 
     @property
     def active(self):
-        # Only a run in this process: a saved M7 restart waiting to be picked up
-        # must never take WASP's ABORT or settings.
+        # Only a run in this process, not a saved M7 restart waiting to be picked up.
         return self.run is not None
 
     def command(self, value):
@@ -465,42 +427,6 @@ class SeekerMissions:
                 if why:
                     return why
                 return "" if self._save() else "could not save on the Jetson"
-        if verb == "cue":
-            what, _, arg = rest.partition(":")
-            what = what.strip().lower()
-            if what == "select":
-                return self.cue.select(arg)
-            if what == "nearest":
-                return self.cue.select("")
-            if what == "udp":
-                port, _, more = arg.partition(":")
-                mcast, _, iface = more.partition(":")
-                try:
-                    port = int(port)
-                    if not 1 <= port <= 65535:
-                        raise ValueError
-                    for a in (mcast, iface):
-                        if a:
-                            socket.inet_aton(a)
-                except (ValueError, OSError):
-                    return "ASTERIX: port 1-65535, multicast and interface as IPv4 addresses (or empty)"
-                with self._lock:
-                    if self.run is not None:
-                        return "change the ASTERIX input on the ground"
-                self.cue.configure(port, mcast.strip(), iface.strip() or "0.0.0.0")
-                if not self._save():
-                    return "could not save on the Jetson"
-                return self.cue.error
-            return "cue: select:<track>, nearest or udp:<port>:<multicast>:<interface>"
-        if verb == "offer":
-            ans, _, n = rest.partition(":")
-            if ans.strip().lower() not in ("yes", "no") or not n.strip().isdigit():
-                return "offer: yes:<n> or no:<n>"
-            with self._lock:
-                if self.run is None:
-                    return "no mission running"
-                self._reqs.append(("offer", f"{ans.strip().lower()}:{n.strip()}"))
-            return ""
         if verb in ("start", "next", "abort", "after", "dismiss", "alertshown", "alertok", "restart"):
             with self._lock:
                 if verb == "start":
@@ -509,8 +435,8 @@ class SeekerMissions:
                     mid, _, opt = rest.strip().upper().partition(":")
                     if mid not in BY_ID:
                         return "unknown mission"
-                    if opt and (mid, opt) != ("SEEK", "FOLLOW"):
-                        return "start: only SEEK:FOLLOW takes an option"
+                    if opt:
+                        return "start: <mission>, no options"
                 elif verb in ("next", "after") and self.run is None:
                     return "no mission running"
                 elif verb == "restart" and not (self.run and self.run.get("wait_restart")):
@@ -540,8 +466,6 @@ class SeekerMissions:
             return out
         if mid == "M2":
             return out
-        if mission.wasp.enabled:
-            add("Seeker mode", False, "WASP is selected")
         add("Disarmed", not b.armed, "disarm first" if b.armed else "")
         g = b.gps_status()
         gps = b.gps_fix_ok() and b.position_ok() and inject != "gps"
@@ -566,14 +490,9 @@ class SeekerMissions:
             "no RC from the transmitter: the pilot could not take over")
         if sw is not None and mid not in GROUND:
             up = sw[1] == "ALT_HOLD"
-            if mid == "SEEK":
-                add("Mode switch UP (ALT_HOLD)", up,
-                    "takeover: ACRO + throttle up" if up else
-                    f"switch is on {sw[1] or sw[0]}: put it UP", blocking=True)
-            else:
-                add("Mode switch UP (ALT_HOLD)", up,
-                    "takeover: switch to MIDDLE (throttle at middle by then)" if up else
-                    f"switch is on {sw[1] or sw[0]}: put it UP")
+            add("Mode switch UP (ALT_HOLD)", up,
+                "takeover: switch to MIDDLE (throttle at middle by then)" if up else
+                f"switch is on {sw[1] or sw[0]}: put it UP")
         if mid != "M2":
             # ArduCopter refuses ARM ("Throttle not neutral") with the stick up, even in GUIDED.
             thr = self._throttle()
@@ -623,24 +542,6 @@ class SeekerMissions:
             add("App can restart itself", bool(unit or self.restart_hook),
                 f"systemd {unit}: comes back by itself" if unit else "test restart" if self.restart_hook else
                 "the app is not running as the systemd service: it would not come back")
-        if mid == "SEEK":
-            law = getattr(self.c, "law", None)
-            tilt = math.degrees(getattr(law, "cam_tilt", math.radians(30)))
-            cam_ok = abs(mission.camera_mount_deg - 90) < 0.1
-            add("Camera 90°", cam_ok, "Camera up (90°)" if cam_ok else
-                f"camera at {mission.camera_mount_deg:g}°: set to 90° for SEEK")
-            pos = b.position()
-            tgt = self.cue.target(self.now, pos, self._home_amsl(t))
-            st = self.cue.status(self.now)
-            add("ASTERIX target", tgt is not None,
-                f"{tgt['label']}: {tgt['dist_m']} m at {tgt['bearing']}°" + (
-                    f", {tgt['alt_rel']:+.0f} m" if tgt.get("alt_rel") is not None else "") if tgt else
-                st["error"] or (f"no fresh track on UDP {st['port']}" + (f" ({self.cue.selected} selected)"
-                                                                          if self.cue.selected else "")))
-            if tgt and f.armed:
-                inside_t = f.check((tgt["lat"], tgt["lon"]))[0]
-                add("Target inside the geofence", inside_t is True,
-                    "yes" if inside_t else "no: the Seeker will stop at the geofence", blocking=False)
         video = self.c is not None and self.c.frame_t is not None and self.now - self.c.frame_t < 1.0
         add("Video", video, "camera frames" if video else "no camera frames", blocking=False)
         return out
@@ -657,8 +558,6 @@ class SeekerMissions:
             # Where it stops after the ABORT: the reaction plus braking at the FC's vertical acceleration.
             v, a = p["climb"], self._accel_z()
             return round(p["abort_at"] + 0.5*v + v*v/(2*a), 1)
-        if mid == "SEEK":
-            return max(p["min_alt"], p["cruise_alt"])
         return p["alt"]
 
     def _accel_z(self):
@@ -764,26 +663,12 @@ class SeekerMissions:
         if self.b is not None:
             self._background(mission)
         self.ctx = ctx
-        if not self._cue_started:
-            self._cue_started = True
-            self.cue.start()
-            self.cue.cmd_callback = lambda v: self.command(v)
-        if now - self._tel_t >= self.TEL_S:
-            self._tel_t = now
-            try:
-                self._rfd_downlink(now)
-            except Exception:
-                pass
-        if self.b is not None and not getattr(self.b, '_adsb_cue', False):
-            self.b._adsb_cue = True
-            self.b.adsb_callback = self.cue.ingest_adsb
         if self.run is None:
             if now - self._pre_t >= self.CHECK_S:
                 self._pre_t = now
                 pre = self.checks(self.viewing, mission) if self.viewing else []
-                seek = self.checks("SEEK", mission)
                 with self._lock:
-                    self.pre, self.seek_pre = pre, seek
+                    self.pre = pre
             return
         r = self.run
         r["tel"] = self.b.telemetry()
@@ -817,87 +702,11 @@ class SeekerMissions:
             r["sample_t"] = now
             self._row("sample")
 
-    TEL_S = 0.5        # status to the laptop over the RFD, twice a second
-    PAR_S = 10.0       # SEEK settings, now and then (they rarely change)
-    _tel_t = _par_t = -1e9
-
-    def _rfd_downlink(self, now):
-        """The laptop's map and buttons, over the RFD (no Wi-Fi after start):
-        $RFDTEL,<json> twice a second, $RFDPAR,<json> every 10 s."""
-        if not self.cue.rfd_open:
-            return
-        b = self.b
-        tel = b.telemetry() if b is not None else {}
-        pos = tel.get("position")
-        home_amsl = self._home_amsl(tel)
-        home = b.home() if b is not None and callable(getattr(b, "home", None)) else None
-        gps = b.gps_status() if b is not None and callable(getattr(b, "gps_status", None)) else {}
-        tracks = self.cue.tracks(now, pos, home_amsl)
-        tgt = self.cue.target(now, pos, home_amsl)
-        with self._lock:
-            seek_pre = list(self.seek_pre)
-        bad = [c for c in seek_pre if c["blocking"] and not c["ok"]]
-        r = self.run
-        run = None
-        if r is not None:
-            t = r["tel"]
-            rpos, rhome = t.get("position"), r["home"]
-            o = r.get("offer")
-            run = dict(id=r["id"], st=r["state"], why=str(r["why"])[:100], seek=r.get("seek"),
-                       fo=bool(r.get("follow_only")),
-                       alt=None if t.get("rel_alt") is None else round(t["rel_alt"], 1),
-                       ta=None if r["target_alt"] is None else round(r["target_alt"], 1),
-                       gs=None if t.get("gs") is None else round(t["gs"], 1),
-                       hm=None if rpos is None or rhome is None else round(_dist(rhome, rpos)),
-                       el=round(now - r["t0"]), bat=t.get("battery_pct"),
-                       cue=(r.get("cue") or {}).get("key"),
-                       of=None if not o else dict(n=o["n"], k=o["kind"], tx=str(o["text"])[:140]),
-                       ev=[str(e[1] if isinstance(e, tuple) else e)[:90] for e in r["events"][-3:]])
-        res = self.result
-        if isinstance(res, dict):
-            res = {k: (str(v)[:120] if isinstance(v, str) else v) for k, v in res.items()
-                   if k in ("id", "ok", "state", "why", "verdict")}
-        al = self.alert
-        msg = dict(
-            fc=[bool(b and b.linked), bool(b and b.armed), None if b is None else b.mode_name],
-            p=None if pos is None else [round(pos[0], 7), round(pos[1], 7)],
-            h=None if tel.get("rel_alt") is None else round(tel["rel_alt"], 1),
-            hm=None if not home else [round(home[0], 7), round(home[1], 7)],
-            g=[gps.get("fix"), gps.get("sats")], bat=tel.get("battery_pct"),
-            hd=None if tel.get("heading") is None else round(tel["heading"] % 360, 1),
-            gs=None if tel.get("gs") is None else round(tel["gs"], 1),
-            co=None if tel.get("vn") is None or tel.get("ve") is None or (tel.get("gs") or 0) < 0.5
-            else round(math.degrees(math.atan2(tel["ve"], tel["vn"])) % 360, 1),
-            vz=None if tel.get("vd") is None else round(-tel["vd"], 1),
-            ms=None if home_amsl is None or tel.get("rel_alt") is None else round(home_amsl + tel["rel_alt"], 1),
-            sel=self.cue.selected, tg=None if tgt is None else tgt["key"],
-            tr=[[x["key"], x["label"], int(bool(x["fresh"])), x["dist_m"], x["alt_rel"], x["age_s"],
-                 round(x["lat"], 7), round(x["lon"], 7), x["speed"], x["bearing"]] for x in tracks[:6]],
-            rx=self.cue.rfd_lines,
-            rd=bool(seek_pre) and not bad,
-            why="; ".join(f"{c['name']}: {c['detail']}" for c in bad)[:160],
-            run=run, res=res,
-            al=None if al is None else dict(n=al.get("n"), k=al.get("kind"), tx=str(al.get("text", ""))[:120],
-                                            open=bool(al.get("open", True))))
-        self.cue.send_rfd(rfd_msg_line("RFDTEL", rfd_json(msg)))
-        if now - self._par_t >= self.PAR_S:
-            self._par_t = now
-            par = [[x["k"], x["t"], x["u"], self.params["SEEK"][x["k"]], x["lo"], x["hi"], x["step"]]
-                   for x in SEEK["params"] if "lo" in x]
-            self.cue.send_rfd(rfd_msg_line("RFDPAR", rfd_json(par)))
-
     def _request(self, verb, arg, mission):
         r = self.run
         if verb == "start":
             if r is None:
-                mid, _, opt = arg.partition(":")
-                self._start(mid, mission)
-                if self.run is not None:
-                    # SEEK:FOLLOW (the laptop over the RFD): follow the cue
-                    # non-stop and never hand over to WASP on a camera lock.
-                    self.run["follow_only"] = opt == "FOLLOW"
-                    if opt == "FOLLOW":
-                        self._event("FOLLOW ONLY: no AUTO ENGAGE on a camera lock")
+                self._start(arg.partition(":")[0], mission)
         elif verb == "next" and r is not None:
             r["next"] = True
         elif verb == "restart" and r is not None and r.get("wait_restart") and not r["hands_off"]:
@@ -911,9 +720,6 @@ class SeekerMissions:
         elif verb == "after" and r is not None and arg in ("RTL", "LAND") and not r["hands_off"]:
             self._event(f"operator: {arg}")
             self._interrupt(f"operator {arg}", self._mode_then_watch(arg))
-        elif verb == "offer" and r is not None:
-            ans, _, n = arg.lower().partition(":")
-            r["answer"] = (int(n), ans == "yes")
         elif verb == "dismiss":
             self.result = None
         elif verb in ("alertshown", "alertok") and self.alert and str(self.alert["n"]) == arg:
@@ -1081,11 +887,6 @@ class SeekerMissions:
         sw = b.pilot_mode_switch()
         moved = sw is not None and r["switch0"] is not None and sw[0] != r["switch0"]
         mode = b.mode_name
-        # In SEEK the pilot takes over via ACRO + throttle; STABILIZE has no
-        # altitude hold and must not trigger a handoff or interrupt the mission.
-        seek_stab = r["id"] == "SEEK" and (mode == "STABILIZE" or (sw is not None and sw[1] == "STABILIZE"))
-        if seek_stab and moved:
-            moved = False
         if (not r.get("hands_off") and mode == "ACRO"
                 and r["cmd_mode"] and mode != r["cmd_mode"]):
             thr = self._throttle()
@@ -1099,7 +900,7 @@ class SeekerMissions:
                 self._replace(self._watch())
                 return
         late = self.now - r["cmd_t"] > 2.5
-        if moved or (r["cmd_mode"] and mode != r["cmd_mode"] and late and mode not in FAILSAFE_MODES and not seek_stab):
+        if moved or (r["cmd_mode"] and mode != r["cmd_mode"] and late and mode not in FAILSAFE_MODES):
             r["hands_off"] = True
             why = f"pilot switch to {sw[1] or sw[0]}" if moved else f"FC in {mode}"
             self._event(f"PILOT TAKEOVER ({why}): the mission sends nothing more")
@@ -1607,7 +1408,7 @@ class SeekerMissions:
 
     def _start_flight(self, mission, takeoff_alt, fold=False):
         """Checks, GUIDED, ARM, 3 s, take-off.  fold: the take-off is part of
-        step 3 (the missions); SEEK lists it as its own step 4."""
+        step 3; otherwise it is its own step 4."""
         r = self.run
         self._at(0)
         self._preflight(mission)
@@ -1879,276 +1680,6 @@ class SeekerMissions:
             yield
 
 
-    def _offer(self, kind, tgt, text):
-        r = self.run
-        self._offer_n += 1
-        r["offer"] = dict(n=self._offer_n, kind=kind, key=tgt.get("key") if tgt else None,
-                          label=(tgt or {}).get("label"), text=text, t=self.now)
-        r["answer"] = None
-        self._event(f"ASK: {text}")
-
-    def _seek(self, mission):
-        """Up and round to the cue, follow it in GUIDED until the camera has the
-        target, then ALT_HOLD and the AI.  A new track on the feed asks to switch
-        (or to follow, while it waits with no cue)."""
-        r, b = self.run, self.b
-        p = r["p"]
-        t = r["tel"]
-        first = self.cue.target(self.now, t.get("position"), self._home_amsl(t))
-        if first is not None:
-            self.cue.select(first["key"])     # pinned: 'nearest' must not jump mid-flight
-        r["known"] = {x["key"] for x in self.cue.tracks(self.now)}
-        r["rejected"], r["offer"], r["answer"] = set(), None, None
-        yield from self._start_flight(mission, 5.0)
-        self._at(4)
-        b.change_speed(b.SPEED_GROUND, p["speed"])
-        cap = self._climb_cap()
-        if cap:
-            b.change_speed(b.SPEED_CLIMB, cap)
-        # Climb to min_alt before navigating — 5 m is too low.
-        init_alt = p["min_alt"]
-        pos0 = r["tel"]["position"] or r["pos_last"]
-        if pos0 is not None and r["tel"]["rel_alt"] is not None and r["tel"]["rel_alt"] < init_alt - 1.0:
-            r["target_alt"] = init_alt
-            t_climb = self.now
-            while True:
-                h = r["tel"]["rel_alt"]
-                if h is not None and h >= init_alt - 1.0:
-                    break
-                if self.now - t_climb > 60:
-                    raise MissionFail(f"did not reach {init_alt:g} m before SEEK nav")
-                cur = r["tel"]["position"] or pos0
-                b.guided_goto(cur[0], cur[1], init_alt)
-                yield
-            self._event(f"Climbed to {init_alt:g} m")
-        # Yaw toward the first target before starting to fly.
-        tgt0 = self.cue.target(self.now, pos0, self._home_amsl(r["tel"]))
-        if tgt0 is not None and pos0 is not None:
-            brg0 = _bearing(pos0, (tgt0["lat"], tgt0["lon"]))
-            self._event(f"Yawing to {brg0:.0f}° toward {tgt0.get('label', 'target')}")
-            t_yaw = self.now
-            while self.now - t_yaw < 3.0:
-                cur = r["tel"]["position"] or pos0
-                b.guided_goto(cur[0], cur[1], init_alt, yaw_deg=brg0)
-                yield
-        r["cue"], r["seek"] = None, "FOLLOW"
-        hold, sent, det_since, lost_note = None, -1e9, None, False
-        cue_lost_since = None
-        while True:
-            t = r["tel"]
-            pos = t["position"] or r["pos_last"]
-            home_amsl = self._home_amsl(t)
-            # The operator's answer to the open question.
-            o, ans = r["offer"], r["answer"]
-            if o is not None and ans is not None and ans[0] == o["n"]:
-                r["offer"], r["answer"] = None, None
-                self._event(f"ANSWER {'YES' if ans[1] else 'NO'}: {o['text']}")
-                if o["kind"] in ("switch", "follow") and ans[1]:
-                    was_hold = r["seek"] == "HOLD"
-                    self.cue.select(o["key"])
-                    r["seek"], hold, det_since, lost_note = "FOLLOW", None, None, False
-                    cue_lost_since = None
-                    if was_hold:
-                        yield from self._mode("GUIDED")
-                        b.change_speed(b.SPEED_GROUND, p["speed"])
-                elif o["kind"] == "engage" and ans[1]:
-                    break
-            # A track new on the feed: ask.
-            if r["offer"] is None:
-                for x in self.cue.tracks(self.now, pos, home_amsl):
-                    if x["fresh"] and x["key"] not in r["known"] and x["key"] not in r["rejected"]:
-                        r["known"].add(x["key"])
-                        cur = (r["cue"] or {}).get("label") or self.cue.selected
-                        if r["seek"] == "FOLLOW" and cur:
-                            self._offer("switch", x, f"New target {x['label']} ({x['dist_m']} m, {x['bearing']}°): "
-                                                     f"switch from {cur}?")
-                        else:
-                            self._offer("follow", x, f"New target {x['label']} ({x['dist_m']} m, {x['bearing']}°): follow it?")
-                        break
-            tgt = self.cue.target(self.now, pos, home_amsl) if r["seek"] not in ("WAIT", "HOLD") else None
-            if tgt is not None and tgt["key"] in r["rejected"]:
-                tgt = None
-            if tgt is not None:
-                cue_lost_since = None
-                if r["seek"] == "HOLD":
-                    self._event(f"Target {tgt['label']} reacquired: resuming SEEK in GUIDED")
-                    self.check("Resume", True, f"target {tgt['label']}")
-                    self.cue.select(tgt["key"])
-                    yield from self._mode("GUIDED")
-                    b.change_speed(b.SPEED_GROUND, p["speed"])
-                    r["seek"], lost_note = "FOLLOW", False
-                    hold, sent, det_since = None, -1e9, None
-            elif r["seek"] == "FOLLOW" and cue_lost_since is None:
-                cue_lost_since = self.now
-            # The camera has it: frame it as the AI wants it before YES, nose on
-            # it and the target ON the aim mark (below the dashed line), so that
-            # PUSH's lean brings it to the centre.
-            cam = self._camera_track(mission, t, p) if r["seek"] == "FOLLOW" and p["standoff"] > 0 else None
-            if tgt is not None and pos is not None:
-                r["cue"], lost_note = tgt, False
-                alt = tgt["alt_rel"] - p["below"] if tgt.get("alt_rel") is not None else p["cruise_alt"]
-                alt = max(p["min_alt"], min(alt, r["lim"]["alt_limit"] - 2.0))
-                d, brg = _dist(pos, (tgt["lat"], tgt["lon"])), _bearing(pos, (tgt["lat"], tgt["lon"]))
-                hold = None
-                if p["standoff"] > 0:
-                    point = _toward(pos, brg, d - p["standoff"]) if d > p["standoff"] else pos
-                    if cam is not None:
-                        alt, brg = cam["alt"], cam["yaw"]
-                else:
-                    point = (tgt["lat"], tgt["lon"])
-                r["target_alt"] = alt
-                if self.now - sent >= 0.25:
-                    sent = self.now
-                    b.guided_goto(point[0], point[1], alt, yaw_deg=brg)
-            elif pos is not None and cam is not None:
-                # Seen by the camera, no fresh cue: hold here and keep it framed.
-                hold = hold or pos
-                r["target_alt"] = cam["alt"]
-                if self.now - sent >= 0.25:
-                    sent = self.now
-                    b.guided_goto(hold[0], hold[1], cam["alt"], yaw_deg=cam["yaw"])
-            elif pos is not None and r["seek"] != "HOLD":
-                # No cue (lost, rejected or waiting): hold here in GUIDED briefly.
-                if hold is None:
-                    hold = pos
-                if r["seek"] == "FOLLOW" and not lost_note:
-                    lost_note = True
-                    self._event("ASTERIX cue lost: ALT_HOLD in 10 s if it doesn't return")
-                if self.now - sent >= self.RESEND_S:
-                    sent = self.now
-                    b.guided_goto(hold[0], hold[1], r["target_alt"] or p["cruise_alt"])
-                # Target lost > 10 s: switch to ALT_HOLD and hold altitude in place
-                if (cue_lost_since is not None and r["seek"] == "FOLLOW"
-                        and self.now - cue_lost_since >= 10.0):
-                    self._event("ASTERIX target lost > 10 s: ALT_HOLD, holding altitude")
-                    yield from self._mode("ALT_HOLD")
-                    r["state"], r["why"] = "HOLD", "target lost — holding altitude"
-                    r["seek"] = "HOLD"
-                    self.check("Hold", None, "ALT_HOLD, waiting for pilot or new target")
-            det_t, conf = self.ctx.get("det_t"), self.ctx.get("det_conf")
-            close = tgt is not None and pos is not None and d <= p["det_range"]
-            seen = (det_t is not None and self.now - det_t < 0.3
-                    and conf is not None and conf >= mission.min_conf and close)
-            det_since = (det_since or self.now) if seen and r["seek"] == "FOLLOW" and not r.get("follow_only") else None
-            if det_since is not None and self.now - det_since >= p["det_s"]:
-                cue_label = (r["cue"] or {}).get("label", "target")
-                self._event(f"Camera locked on {cue_label} ({d:.0f} m): AUTO ENGAGE")
-                break
-            yield
-        self._at(5)
-        cue = r["cue"] or {}
-        # The camera has it, overhead: climb into it in ALT_HOLD (seek_attack.py),
-        # not ACRO.  The pilot's switch is already UP (ALT_HOLD), so this is no
-        # takeover, and if the sticks are ever released ALT_HOLD holds the height.
-        self._event(f"ENGAGE (conf {conf:.2f}), {cue.get('label')} {cue.get('dist_m')} m: ATTACK in ALT_HOLD")
-        r["attack"] = True
-        r["state"], r["why"] = "ATTACK", "climbing into the target (ALT_HOLD)"
-        mission.seek_attack.begin(self.now)           # sticks from now on (ignored while still GUIDED)
-        yield from self._mode("ALT_HOLD")
-        while mission.seek_attack.active and mission.seek_attack.done is None:
-            if b.mode_name != "ALT_HOLD":
-                yield from self._attack_left(mission)
-                return
-            yield
-        why = mission.seek_attack.done or "attack stopped"
-        closest = mission.seek_attack.closest_deg
-        self.check("Attack", None, why + ("" if closest is None else f"; closest {closest:.0f}° off the vertical"))
-        self._event(f"ATTACK over: {why}. Hover {self.ATTACK_HOVER_S:g} s, then RTL")
-        r["why"] = f"{why}: hovering"
-        t0 = self.now
-        while self.now - t0 < self.ATTACK_HOVER_S:      # sticks centred: ALT_HOLD holds it
-            if b.mode_name != "ALT_HOLD":
-                yield from self._attack_left(mission)
-                return
-            yield
-        # RTL is asked for while the hover sticks are still held: the FC never sits
-        # in ALT_HOLD on the pilot's stick (down at ARM), not even for a moment.
-        r["state"], r["why"] = "RTL", "returning after the attack"
-        r["expect_disarm"] = True
-        yield from self._mode("RTL")
-        r["attack"] = False
-        mission.seek_attack.stop()
-        yield from self._land_watch("Return after the attack", 900)
-
-    def _attack_left(self, mission):
-        """The FC left ALT_HOLD during the attack without SEEK asking (the pilot's
-        switch, STABILIZE included, or an FC failsafe): stop the sticks, send nothing."""
-        r = self.run
-        mode = self.b.mode_name
-        r["attack"] = False
-        mission.seek_attack.stop()
-        r["hands_off"] = True
-        self._event(f"FC in {mode} during the attack: the pilot (or the FC) has it, the mission sends nothing more")
-        self.check("Attack", None, f"ended: FC in {mode}")
-        r["state"], r["why"] = "PILOT", f"FC in {mode}"
-        yield from self._watch()
-
-    ATTACK_HOVER_S = 2.0
-
-    @property
-    def attacking(self):
-        """SEEK's ALT_HOLD attack (and its hover) owns the sticks; ABORT, RTL or a
-        pilot takeover end it at once."""
-        r = self.run
-        if r is None or not r.get("attack") or r["hands_off"]:
-            return False
-        if r["aborted"]:
-            # ABORT / RTL: keep the hover sticks until the FC is out of ALT_HOLD,
-            # so it never hangs on the pilot's stick (down at ARM) in between.
-            return self.b is not None and self.b.mode_name == "ALT_HOLD"
-        return True
-
-    @property
-    def blocking(self):
-        """A run that flies the drone (the AI's own flight after a SEEK handover is not)."""
-        r = self.run
-        return r is not None and r.get("state") not in ("AI", None)
-
-    CAM_GAIN = 0.12          # m/s of climb per degree the target sits above the aim mark
-    CAM_CLIMB_MAX = 2.5
-    CAM_DEADBAND_DEG = 1.0
-    CAM_HOLD_S = 1.0         # a short gap in the detections keeps the last framing
-
-    def _aim_el(self, mission):
-        """Where the AI wants the target before PUSH: the aim mark under the
-        dashed line, -min(PUSH lean, 20) degrees (the phone draws the same)."""
-        aim = -min(float(mission.push_deg()), 20.0)
-        law = getattr(self.c, "law", None)
-        vfov = math.degrees(law.v_fov) if law is not None and getattr(law, "v_fov", None) else 48.8
-        return max(aim, -(vfov/2 - 4.4))
-
-    def _camera_track(self, mission, t, p):
-        """Yaw and height that keep the camera's target centred left-right and on
-        the aim mark; None without a fresh detection."""
-        r = self.run
-        cmd, det_t, conf = self.ctx.get("ai_cmd"), self.ctx.get("det_t"), self.ctx.get("det_conf")
-        fresh = (cmd is not None and det_t is not None and self.now - det_t < 0.5
-                 and conf is not None and conf >= mission.min_conf)
-        prev = r.get("cam")
-        if not fresh:
-            if prev is not None and self.now - prev["t"] < self.CAM_HOLD_S:
-                return prev
-            r["cam"] = None
-            return None
-        hdg, h = t.get("heading"), t.get("rel_alt")
-        if hdg is None or h is None:
-            return None
-        az, el = float(cmd.get("az_deg", 0.0)), float(cmd.get("el_cam_deg", 0.0))
-        aim = self._aim_el(mission)
-        err = el - aim
-        dt = 0.05 if prev is None else max(0.0, min(0.5, self.now - prev["t"]))
-        base = prev["alt"] if prev is not None else (r["target_alt"] or h)
-        rate = 0.0 if abs(err) < self.CAM_DEADBAND_DEG else max(-self.CAM_CLIMB_MAX, min(self.CAM_CLIMB_MAX, self.CAM_GAIN*err))
-        alt = max(p["min_alt"], min(base + rate*dt, r["lim"]["alt_limit"] - 2.0))
-        r["cam"] = dict(t=self.now, az=round(az, 1), el=round(el, 1), aim=round(aim, 1), err=round(err, 1),
-                        yaw=(hdg + az) % 360.0, alt=alt)
-        return r["cam"]
-
-    def take_handover(self):
-        """The time of a SEEK handover the Mission has not started the AI for yet."""
-        h, self.handover = self.handover, None
-        return h
-
     # ---- results ---------------------------------------------------------------
 
     def check(self, name, ok, detail=""):
@@ -2237,9 +1768,6 @@ class SeekerMissions:
         self.result = dict(id=r["id"], name=r["name"], verdict=verdict, why=r["why"],
                            checks=r["checks"], metrics=r["metrics"], csv=r["log"].path,
                            duration_s=round(dur, 1), events=r["events"][-12:])
-        if r["id"] == "SEEK" and r.get("handover"):
-            # The AI had it: no test report for the operator.
-            self.result = None
         self.run = None
 
     # ---- snapshot for the phone -----------------------------------------------
@@ -2268,8 +1796,7 @@ class SeekerMissions:
                        fc_age=None if t.get("hb_age") is None else round(t["hb_age"], 1),
                        rc_ok=t.get("rc_age") is not None and t["rc_age"] < 1.0,
                        video_age=None if vf is None else round(now - vf, 1),
-                       muted=bool(b and b.gcs_muted), cue=r.get("cue"), offer=r.get("offer"), seek=r.get("seek"),
-                       cam=None if not r.get("cam") else {k: r["cam"][k] for k in ("az", "el", "aim", "err")},
+                       muted=bool(b and b.gcs_muted),
                        # In the air with the throttle stick still down: a takeover would drop it.
                        throttle_low=bool(b and b.armed and (t.get("rel_alt") or 0) > 2.0
                                          and (self._throttle() if self.b is not None else 1) is not None
@@ -2291,19 +1818,7 @@ class SeekerMissions:
                 if x["id"] == viewing:
                     x["route"] = self.route(viewing, self.b.position())
         blocking = [c for c in pre if c["blocking"] and not c["ok"]]
-        with self._lock:
-            seek_pre = list(self.seek_pre)
-        seek_bad = [c for c in seek_pre if c["blocking"] and not c["ok"]]
-        t = self.b.telemetry() if self.b is not None else {}
-        pos = t.get("position")
-        tracks = self.cue.tracks(now, pos, self._home_amsl(t)) if self.b is not None else self.cue.tracks(now)
-        tgt = self.cue.target(now, pos, self._home_amsl(t))
-        seek = dict(params=[dict(x, v=self.params["SEEK"][x["k"]]) for x in SEEK["params"]],
-                    steps=describe("SEEK", self.params["SEEK"], self.lim), checks=seek_pre,
-                    ready=bool(seek_pre) and not seek_bad,
-                    why="; ".join(f"{c['name']}: {c['detail']}" for c in seek_bad))
         return dict(missions=missions, limits=[dict(x, v=self.lim[x["k"]]) for x in LIMITS],
-                    cue=dict(self.cue.status(now), tracks=tracks[:12], target=tgt), seek=seek,
                     viewing=viewing, checks=pre, ready=bool(pre) and not blocking,
                     ready_why="; ".join(f"{c['name']}: {c['detail']}" for c in blocking),
                     sim=bool(self.sim), run=run, result=self.result,

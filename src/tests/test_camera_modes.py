@@ -134,27 +134,6 @@ for shape in ("linear", "adaptive"):
 
 
 
-class Mapper:
-    def __init__(self, vfov_deg):
-        self.V_FOV = math.radians(vfov_deg)
-
-    def pilot_pwm(self, axis):
-        return None
-
-
-m = M.Mission(Mapper(48.8), log=lambda *_: None)
-check("30 fps: the aim mark is -min(line, 20) as before (-20 at line 30)", m.auto_aim_el() == -20.0)
-m.AUTO_LINE_DEG = 0.0
-m.level["push"] = "SLOW"
-check("30 fps, PUSH 20: still exactly -20", m.auto_aim_el() == -20.0)
-m6 = M.Mission(Mapper(math.degrees(2 * math.atan(CY * math.tan(math.radians(24.4))))), log=lambda *_: None)
-check("60 fps (+/-14.85 deg): the mark comes up to -10.45 deg, inside the picture",
-      abs(m6.auto_aim_el() + 10.45) < 0.01, f"{m6.auto_aim_el()}")
-m.AUTO_LINE_DEG = 30.0
-check("no V_FOV on the mapper (the tests' fakes): as before", M.Mission(object(), log=lambda *_: None)
-      .auto_aim_el() == -20.0)
-
-
 df = os.path.join(tempfile.mkdtemp(), "wasp", "detection.json")
 check("CAMERA 60 saved and read back as an int, next to the follower",
       M.save_detection_default("cam", 60, df) == "" and M.save_detection_default("follow", False, df) == ""
@@ -216,27 +195,6 @@ check("21: sensor mode 0, the full 3280x2464 sensor at 21/1, 640 x 640, the law'
       and t.ap.law.h_fov == math.radians(62.2) and t.ap.law.v_fov == math.radians(48.8), p)
 t._ui_fps = 21.0
 check("21: frame counts are what they always were", t._frames(20) == 20 and t._frames(3) == 3)
-
-
-class Phase:
-    phase = "AI"
-
-
-t._cam_req = None
-t.ap.mission = Phase()
-check("refused while the AI flies (the picture goes dark a moment)", t.set_camera("60") != "" and t._cam_req is None)
-
-
-import desk_sim
-s = desk_sim.DeskSim(seed=1)
-s.touch = lambda: None
-check("TEST: cam=60 narrows the pretend camera; the state says so",
-      s.command("cam", "60") == "" and abs(s.state()["cam_vfov"] - 29.70) < 0.02
-      and s.state()["cam_fps"] == 60 and abs(s.m.auto_aim_el() + 10.45) < 0.01)
-check("TEST: back to 30", s.command("cam", "30") == "" and s.state()["cam_vfov"] == 48.8
-      and s.m.auto_aim_el() == -20.0)
-check("TEST: cam=21 keeps the full 4:3 view", s.command("cam", "21") == "" and s.state()["cam_vfov"] == 48.8
-      and s.state()["cam_fps"] == 21 and abs(s.state()["cam_aspect"] - 4 / 3) < 1e-3)
 
 
 if FAILED:

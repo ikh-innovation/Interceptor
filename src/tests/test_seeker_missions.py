@@ -14,7 +14,6 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import seeker_missions as S
-from seek_attack import SeekAttack
 from geofence import Geofence
 
 FAILED = []
@@ -246,19 +245,10 @@ class FakeMapper:
         return self.backend.armed
 
 
-class FakeWasp:
-    enabled = False
-    camera_confirmed = False
-    params = {}
-
-
 class FakeMission:
     def __init__(self, fence):
         self.fence = fence
-        self.wasp = FakeWasp()
         self._fence_state = (None, None)
-        self._req_engage = False
-        self.seek_attack = SeekAttack()
         self._lock = threading.Lock()
 
 
@@ -402,11 +392,8 @@ check("Throttle stick not down blocks ARM (the FC would refuse it)", "Throttle s
 
 k, fc, mapper, m, sm = setup()
 fc.switch = 2
-sm._cue_started = True
-m.camera_mount_deg = 30.0
-mapper.law = type("L", (), {"cam_tilt": math.radians(30)})()
-res = run(k, fc, mapper, m, sm, "SEEK")
-check("SEEK refuses ARM with the mode switch not UP", "Mode switch UP" in res["why"] and not any(s[1] == "arm" for s in fc.sent),
+res = run(k, fc, mapper, m, sm, "M3")
+check("Mode switch not UP blocks ARM", "Mode switch UP" in res["why"] and not any(s[1] == "arm" for s in fc.sent),
       res["why"])
 
 k, fc, mapper, m, sm = setup()
@@ -437,146 +424,12 @@ for mid in ("M1", "M3"):
     res = run(k, fc, mapper, m, sm, mid)
     check(f"{mid} without a geofence: runs (not needed)", res["verdict"] == "PASS", res["verdict"] + " " + res["why"])
 
-# ---- SEEK: fly the ASTERIX cue, ask, hand over to the AI -------------------------
-from asterix_cue import encode_cat062, encode_eketa_cat062, rfd_line
-
-
-def seek_run(answers=("yes",), lose_after=None, second_at=None, see_at=150.0, rfd=False, abort_after=None,
-             until=900, stop_at_ai=True, camera=False, answer_after=0.0):
-    """answers: what the operator taps, in order, for each question."""
-    k, fc, mapper, m, sm = setup()
-    sm._cue_started = True                       # no UDP socket / radio in the test: data goes in directly
-    st = dict(asked=[], answers=list(answers), m=m)
-    t0 = k.t
-
-    def track(n):
-        if n == 1:
-            return S._offset(HOME, 600.0 + 3.0*(k.t - t0), 100.0)
-        return S._offset(HOME, 300.0, -400.0)
-
-    def feed(k, fc, sm):
-        if k.t - st.get("tx", -1e9) >= 1.0:
-            st["tx"] = k.t
-            tr = []
-            if lose_after is None or k.t - t0 < lose_after:
-                lat, lon = track(1)
-                if rfd:
-                    sm.cue.ingest_rfd(rfd_line(lat, lon, 180.0, "MSL"), now=k.t)
-                else:
-                    tr.append(dict(track_no=12, lat=lat, lon=lon, h_msl_m=180.0, vx=0, vy=3))
-            if second_at is not None and k.t - t0 >= second_at:
-                lat, lon = track(2)
-                tr.append(dict(track_no=99, lat=lat, lon=lon, h_msl_m=170.0))
-            if tr:
-                for _t in tr:
-                    _t.setdefault("vx", 0.0); _t.setdefault("vy", 0.0)
-                    _t.setdefault("azimuth_deg", 0.0); _t.setdefault("elevation_deg", 0.0)
-                    _t.setdefault("slant_range_m", 0.0); _t.setdefault("hrel_m", 0.0)
-                sm.cue.ingest(encode_eketa_cat062(tr), now=k.t)
-        r = sm.run
-        live = r and r.get("cue")
-        if live:
-            d = S._dist(fc.pos(), (live["lat"], live["lon"]))
-            st["closest"] = min(st.get("closest", 1e9), d)
-            sm.ctx = dict(det_t=k.t, det_conf=0.8) if d < see_at else {}
-            if camera and d < see_at:
-                # The camera (90 degrees = straight up) as the AI's law reports the target.
-                brg = S._bearing(fc.pos(), (live["lat"], live["lon"]))
-                az = (brg - fc.yaw + 180) % 360 - 180
-                el = math.degrees(math.atan2(live["alt_rel"] - fc.alt, max(1.0, d))) - 90.0
-                sm.ctx["ai_cmd"] = dict(az_deg=az, el_cam_deg=el)
-                st["cam_now"] = (az, el, d)
-        o = r and r.get("offer")
-        if o and o["n"] not in [x[0] for x in st["asked"]]:
-            st.setdefault("offer_t", {}).setdefault(o["n"], k.t)
-            if k.t - st["offer_t"][o["n"]] < answer_after:
-                o = None
-        if o and o["n"] not in [x[0] for x in st["asked"]]:
-            st["cam_at_answer"] = st.get("cam_now")
-            ans = st["answers"].pop(0) if st["answers"] else "yes"
-            st["asked"].append((o["n"], o["kind"], o.get("key"), ans))
-            sm.command(f"offer:{ans}:{o['n']}")
-        if abort_after is not None and sm.active and k.t - t0 > abort_after and not st.get("aborted"):
-            st["aborted"] = True
-            sm.command("abort")
-    feed(k, fc, sm)
-    m.min_conf, m.camera_mount_deg = 0.2, 90.0
-    m.push_deg = lambda: 90.0
-    mapper.law = type("L", (), {"cam_tilt": math.radians(90)})()
-    sm.cycle(k.t, mapper, m, {})
-    k.t += 0.6
-    sm.cycle(k.t, mapper, m, {})
-    why = sm.command("start:SEEK")
-    assert not why, why
-    started = False
-    while k.t < t0 + until:
-        k.t += 0.05
-        fc.step(0.05)
-        mapper.frame_t = k.t
-        m._fence_state = m.fence.check(fc.pos())
-        feed(k, fc, sm)
-        sm.cycle(k.t, mapper, m, sm.ctx)
-        started = started or sm.active
-        if started and not sm.active:
-            break
-        if stop_at_ai and sm.run and sm.run.get("state") in ("AI", "ATTACK"):
-            break
-    return fc, sm, st
-
-
-fc, sm, st = seek_run()
-for _ in range(40):                      # let the switch to ALT_HOLD go through
-    sm.cycle(sm.now + 0.05, sm.c, st["m"], sm.ctx)
-    fc.step(0.05)
-check("SEEK: camera lock -> auto engage -> ATTACK in ALT_HOLD (not ACRO / WASP)",
-      sm.run and sm.run.get("state") == "ATTACK" and fc.mode_name == "ALT_HOLD" and fc.armed
-      and st["m"].seek_attack.active and sm.attacking and not st["m"].wasp.enabled and len(st["asked"]) == 0,
-      f"state {sm.run and sm.run.get('state')}, mode {fc.mode_name}, asked {st['asked']}")
-check("SEEK: no result screen over the video", sm.result is None)
-check("SEEK: the attack owns the sticks (blocking), nothing handed to the AI", sm.active and sm.blocking
-      and sm.take_handover() is None)
-check("SEEK: flew at the cue's height minus 'below'", abs(fc.alt - (80 - 10)) < 5, f"{fc.alt:.1f} m")
-
-fc, sm, st = seek_run(answers=("yes",), lose_after=25, second_at=60)
-kinds = [(x[1], x[2], x[3]) for x in st["asked"]]
-check("SEEK: cue lost -> waits; a new target asks once; YES flies to it; auto engage",
-      sm.run is not None and sm.run.get("state") == "ATTACK"
-      and any(k[0] in ("follow", "switch") and k[1] == "TRK99" for k in kinds)
-      and sm.cue.selected == "TRK99", str(kinds))
-
-fc, sm, st = seek_run(answers=("yes", "yes"), second_at=8, see_at=-1, abort_after=120)
-kinds = [(x[1], x[2]) for x in st["asked"]]
-check("SEEK: a new target while following asks to switch; YES switches",
-      kinds[:1] == [("switch", "TRK99")] and sm.cue.selected == "TRK99", f"{kinds} selected {sm.cue.selected}")
-check("SEEK: ABORT flies home (RTL)", not fc.armed and math.hypot(fc.n, fc.e) < 2 and sm.result
-      and sm.result["verdict"] == "FAIL", (sm.result or {}).get("why"))
-
-fc, sm, st = seek_run(lose_after=30, see_at=-1, until=200)
-check("SEEK: cue lost -> holds and waits (no RTL by itself)", sm.active and fc.armed
-      and fc.mode_name in ("GUIDED", "ALT_HOLD") and abs(fc.vn) + abs(fc.ve) < 0.2,
-      f"active {sm.active} mode {fc.mode_name}")
-
-fc, sm, st = seek_run(rfd=True)
-check("SEEK: the cue over the RFD radio ($RFD lines) works the same",
-      sm.run is not None and sm.run.get("state") == "ATTACK",
-      f"mode {fc.mode_name}, asked {st['asked']}")
-
-fc, sm, st = seek_run(stop_at_ai=False, abort_after=200, see_at=200.0, until=2400)
-check("SEEK: ABORT during the attack -> RTL and disarm", st.get("aborted") and not fc.armed
-      and fc.mode_name == "RTL",
-      f"armed {fc.armed}, mode {fc.mode_name}")
-
-fc, sm, st = seek_run(camera=True)
-az, el, d = st.get("cam_now") or (99, 99, 0)
-check("SEEK: the nose is on the target when the attack starts", abs(az) < 10.0
-      and sm.run is not None and sm.run.get("state") == "ATTACK",
-      f"az {az:+.1f} deg at {d:.0f} m")
-
 # ---- settings are validated and saved ---------------------------------------------
 k, fc, mapper, m, sm = setup()
 check("Setting out of range refused", sm.command("set:M3:alt1:900") != "")
 check("Setting saved", sm.command("set:M3:alt1:60") == "" and S.SeekerMissions(path=sm.path).params["M3"]["alt1"] == 60)
 check("Unknown mission refused", sm.command("start:M99") != "")
+check("SEEK is gone (no ASTERIX on this branch)", sm.command("start:SEEK") != "" and sm.command("cue:nearest") != "")
 
 print("\n" + ("ALL OK" if not FAILED else f"{len(FAILED)} FAILED: " + ", ".join(FAILED)))
 sys.exit(1 if FAILED else 0)

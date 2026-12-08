@@ -24,7 +24,7 @@ from pymavlink import mavutil
 ROOT = Path(__file__).resolve().parents[2]
 REFERENCE = ROOT/"deploy"/"fc"/"TBS_LUCID_H7_2026-10-28.param"
 
-# Required by the app or by SafeDown: a difference here blocks WASP or SafeDown.
+# Required by the app, its missions or the pilot's takeover: a difference here blocks them.
 CRITICAL = {
     "ACRO_TRAINER", "RC_OVERRIDE_TIME", "RC_OPTIONS", "SYSID_MYGCS", "FLTMODE_CH",
     "FLTMODE1", "FLTMODE2", "FLTMODE3", "FLTMODE4", "FLTMODE5", "FLTMODE6",
@@ -35,7 +35,7 @@ CRITICAL = {
     "LAND_REPOSITION", "PILOT_ACCEL_Z", "PILOT_SPEED_UP", "PILOT_SPEED_DN",
     "PILOT_THR_BHV", "THR_DZ", "DISARM_DELAY", "ANGLE_MAX", "FS_THR_ENABLE",
     "FS_THR_VALUE", "FS_GCS_ENABLE", "ARMING_RUDDER", "MOT_THST_HOVER", "MOT_PWM_TYPE",
-    # GPS and compass: SafeDown home, the phone's ARM and the geofence need them. Written
+    # GPS and compass: the missions, RTL home and the geofence need them. Written
     # although COMPASS_ / GPS / SERIAL look board-specific: same FC model, same wiring.
     "COMPASS_ENABLE", "COMPASS_USE", "COMPASS_AUTODEC", "EK3_SRC1_POSXY", "EK3_SRC1_VELXY",
     "EK3_SRC1_POSZ", "EK3_SRC1_YAW", "GPS1_TYPE", "GPS_AUTO_CONFIG", "SERIAL2_PROTOCOL",
@@ -189,7 +189,7 @@ def main():
         ("RC5_OPTION = 154 (arm switch)", v("RC5_OPTION") == 154),
     ]
     checks += [
-        # SafeDown flies home, the phone arms and the geofence works only with these.
+        # The missions fly GUIDED, RTL flies home and the geofence works only with these.
         ("EK3_SRC1_POSXY = 3 and EK3_SRC1_VELXY = 3 (GPS in the EKF)", v("EK3_SRC1_POSXY") == 3 and v("EK3_SRC1_VELXY") == 3),
         ("COMPASS_ENABLE = 1 and COMPASS_USE = 1 (no heading, no GPS)", v("COMPASS_ENABLE") == 1 and v("COMPASS_USE") == 1),
         ("COMPASS_AUTODEC = 1 (declination from the GPS)", v("COMPASS_AUTODEC") == 1),
@@ -199,7 +199,7 @@ def main():
         ("a compass detected (COMPASS_DEV_ID set)", bool(v("COMPASS_DEV_ID"))),
         ("FS_EKF_ACTION = 1 (LAND on a bad EKF)", v("FS_EKF_ACTION") == 1),
     ]
-    print("== App, SafeDown, GPS and ARM checks on the FC's values")
+    print("== App, GPS and ARM checks on the FC's values")
     for label, okay in checks:
         print(f"   {'OK  ' if okay else 'FAIL'} {label}")
     print()

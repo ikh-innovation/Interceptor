@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """6-DOF quad physics for ArduCopter SITL's JSON backend (`--model JSON`).
 
-A WASP-class quad (BF_X_REV motor order, as FRAME_TYPE 18 on the real FC) on
-four landing legs, launched from a tilted stand and landing on flat ground.
+The interceptor quad (BF_X_REV motor order, as FRAME_TYPE 18 on the real FC) on
+four landing legs, standing on a stand (flat for the Seeker missions, stand_pitch_deg=0)
+and landing on flat ground.
 The model runs in its own process, in lockstep with SITL: every servo packet
 advances the physics by one SITL frame and answers with the new IMU and pose.
 

@@ -41,9 +41,7 @@ def shrink_to(img, w, h):
 
 # Phone commands the mission answers (mission.phone_command); every other key
 # the HTTP server accepts is the tracker's own (detection, camera).
-MISSION_KEYS = ("hold", "release", "step", "engage", "abort", "safedown", "arm", "fence", "lvl",
-                "lock", "auto", "autoen", "waspen", "waspp", "mount", "flightmode",
-                "autop", "autoreset", "def", "idles", "testmode", "testtarget", "msn")
+MISSION_KEYS = ("abort", "fence", "msn")
 TRACKER_KEYS = ("mode", "sens", "sky", "follow", "cam", "engine", "stabilization")
 
 class SkyDetector:
@@ -188,7 +186,7 @@ class KalmanTracker:
 
 
 class DroneTracker:
-    _WIN = "WASP DRONE TRACKER  [SKY + ADAPTIVE ZOOM]"
+    _WIN = "SEEKER DRONE TRACKER  [SKY + ADAPTIVE ZOOM]"
     _COLOR = {
         "SEARCH":  (0,   0,   255),
         "LOCK":    (0,   255, 0),
@@ -575,10 +573,7 @@ class DroneTracker:
                     if self.engines else "no TensorRT engine loaded")
         if want == (self._engine_req or self.engine_size):
             return ""
-        m = getattr(self.ap, "mission", None)
-        if m is not None and m.phase in self._LOCK_PHASES + mission_mod.AUTO_PHASES:
-            return f"not during {m.phase}"
-        if m is None and self._last_sent:
+        if getattr(self.ap, "mission", None) is None and self._last_sent:
             return "not while the AI steers"
         self._engine_req = want
         return ""
@@ -617,7 +612,7 @@ class DroneTracker:
         law = getattr(self.ap, "law", None)
         mission = getattr(self.ap, "mission", None)
         mount = getattr(mission, "camera_mount_deg", None)
-        roll = mission.wasp.params["camera_roll"] if mission is not None and mission.wasp.enabled else 0
+        roll = 0
         flip = getattr(self.camera_config, "flip_method", 0)
         tan_h, tan_v = getattr(law, "_tan_h", 0.603), getattr(law, "_tan_v", 0.454)
         gyro = None
@@ -675,15 +670,10 @@ class DroneTracker:
             if self.stream is not None:
                 self.stream.publish(preview)
 
-    _LOCK_PHASES = ("PUSH", "AI", "STOP", "WASP_READY", "WASP_FLIGHT", "IDLE", "SAFEDOWN")
-
     def _camera_locked(self):
         if self._cam_busy:
             return "the camera is switching"
-        m = getattr(self.ap, "mission", None)
-        if m is not None and m.phase in self._LOCK_PHASES + mission_mod.AUTO_PHASES:
-            return f"not during {m.phase}: the picture is dark a moment while it switches"
-        if m is None and self._last_sent:
+        if getattr(self.ap, "mission", None) is None and self._last_sent:
             return "not while the AI steers: the picture is dark a moment while it switches"
         return ""
 
@@ -789,9 +779,6 @@ class DroneTracker:
             return True
         jump = math.hypot(det[0] - kf_pred[0], det[1] - kf_pred[1])
         allow = self._gate_allow(dt)
-        m = getattr(self.ap, "mission", None)
-        if m is not None and m.wasp.enabled:
-            allow += max(self._rotation_margin())
         if jump <= allow:
             self._gate_rejects = 0
             return True
@@ -910,13 +897,6 @@ class DroneTracker:
         dt = self._frame_dt or 0.1
         fx = (self.fw / 2.0) / math.tan(getattr(ap, "H_FOV", math.radians(62.2)) / 2.0)
         fy = (self.fh / 2.0) / math.tan(getattr(ap, "V_FOV", math.radians(48.8)) / 2.0)
-        m = getattr(ap, "mission", None)
-        if m is not None and m.wasp.enabled:
-
-
-            rate = sum(abs(att.get(k) or 0.0) for k in ("rollspeed", "pitchspeed", "yawspeed"))
-            angle = min(1.0, rate * min(dt, 0.25))
-            return int(angle * fx * 2), int(angle * fy * 2)
         mx = abs(att.get("yawspeed") or 0.0) * dt * fx * 1.3
         my = abs(att.get("pitchspeed") or 0.0) * dt * fy * 1.3
         return int(mx), int(my)
@@ -929,34 +909,9 @@ class DroneTracker:
 
 
     def _process(self, frame_full, frame_disp, capture_t=None):
-        mission = getattr(self.ap, "mission", None)
         capture_t = perf_counter() if capture_t is None else capture_t
-        if mission is not None and getattr(mission, "test_mode", False):
-            if not getattr(self, "_test_mode_active", False):
-                self._reset()
-                self._test_mode_active = True
-            self.sky_mask = None
-            target = mission.test_target_box(self.fw, self.fh)
-            if target is None:
-                self.pos = self.last_bbox = self.conf = None
-                self.state, self.layer = "SEARCH", "TEST: TAP IMAGE"
-                return None, 0.0, 0.0, None, False
-            cx, cy, x, y, bw, bh = target
-            self.kalman.update(cx, cy)
-            self.last_bbox = (x, y, bw, bh)
-            self.pos, self.conf, self.missed = (cx, cy), 1.0, 0
-            self.state, self.layer, self.gate_note = "LOCK", "TEST TARGET", ""
-            return self.pos, 0.0, 0.0, None, True
-        if getattr(self, "_test_mode_active", False):
-            self._test_mode_active = False
-            self._reset()
         self.sky_mask = self.sky.mask(frame_disp) if self.use_sky_mask else None
         self._ground_rejected = False
-        _m = getattr(self.ap, "mission", None)
-        if _m is not None:
-            _want = _m.ai_level_now()
-            if _want != self.mode_name and _want in self.MODES:
-                self.set_mode(_want)
 
         t0      = perf_counter()
         kf_pred = self.kalman.predict() if self.kalman.initialized else None
@@ -1485,9 +1440,6 @@ class DroneTracker:
     def _command(self, key, value):
         if key in ("mode", "sens"):
             self.set_mode(value)
-            m = getattr(self.ap, "mission", None)
-            if m is not None:
-                m.set_level("ai", self.mode_name)
         elif key == "sky":
             return self.set_sky_gate(value) or self._save_detection_default("sky")
         elif key == "follow":
@@ -1498,7 +1450,9 @@ class DroneTracker:
             return self.set_engine(value) or self._save_detection_default("engine")
         elif key == "stabilization":
             return self.set_stabilization(value)
-        elif key == "def" and str(value).startswith("det:"):
+        elif key == "def":
+            if not str(value).startswith("det:"):
+                return "unknown setting"
             return self._save_detection_default(str(value)[4:].strip().lower())
         elif key in MISSION_KEYS:
             return self._mission_command(key, str(value))
@@ -1510,20 +1464,6 @@ class DroneTracker:
         m = getattr(self.ap, "mission", None)
         if m is None:
             return "mission app not running (WASP_APP=mission, FC linked?)"
-        if ((key == "engage" or (key == "auto" and str(value).strip().lower() in ("1", "on", "true")))
-                and (self._cam_busy or self._cam_req is not None)):
-            return "the camera is switching: ENGAGE / AUTO in a moment"
-        if key == "lvl":
-            group, _, level = str(value).partition(":")
-            if group.strip().lower() == "ai":
-                if level.strip().upper() not in self.MODES:
-                    return "unknown speed"
-                self.set_mode(level.strip().upper())
-        if key == "def":
-            r = mission_mod.save_default(m, value)
-            if r == "":
-                pass
-            return r
         return mission_mod.phone_command(m, key, value, perf_counter())
 
     def _save_detection_default(self, key):
@@ -1554,12 +1494,6 @@ class DroneTracker:
 
 
     def _draw(self, frame, frame_full, pos, roi, cmd, sent):
-        mission = getattr(self.ap, "mission", None)
-        if mission is not None and getattr(mission, "test_mode", False):
-            if self.last_bbox is not None:
-                x, y, bw, bh = self.last_bbox
-                cv2.rectangle(frame, (x, y), (x + bw, y + bh), (184, 102, 47), 2)
-            return
         h, w       = frame.shape[:2]
         cx_f, cy_f = w // 2, h // 2
         accent     = self._ACCENT.get(self.state, self.C_HUD)
@@ -1957,10 +1891,7 @@ class DroneTracker:
             cx_f, cy_f = self.fw // 2, self.fh // 2
 
             self._frame_idx += 1
-            mission = getattr(self.ap, "mission", None)
-            is_yolo_frame = (self._frame_idx % period == 0
-                             or (mission is not None and getattr(mission, "test_mode", False))
-                             or getattr(self, "_test_mode_active", False))
+            is_yolo_frame = self._frame_idx % period == 0
 
             if self._t_ui_prev is not None:
                 _d = t_cap - self._t_ui_prev

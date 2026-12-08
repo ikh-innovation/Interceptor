@@ -6,21 +6,16 @@ from pathlib import Path
 
 
 class FlightLogs:
-    ACTIVE_PHASES = frozenset(("AUTO_CLIMB", "AUTO_HOLD", "AUTO_ALIGN",
-                              "PUSH", "AI", "STOP", "WASP_FLIGHT", "IDLE",
-                              "SAFEDOWN"))
+    # A flight is recorded while a Seeker mission runs (Mission.phase MISSION), armed.
+    ACTIVE_PHASES = frozenset(("MISSION",))
     COLUMNS = ("utc_time", "time_ref", "flight_mode", "flight_id",
                "flight_elapsed_s",
-               "idle_limit_s", "idle_remaining_s", "idle_stage",
-               "idle_height_target_m", "idle_heading_target_deg",
-               "detection_fresh", "wasp_stage", "wasp_steering_blend",
-               "wasp_target_acquired", "cmd_roll_rate_dps",
-               "cmd_pitch_rate_dps", "cmd_yaw_rate_dps", "cam_fps", "processing_fps",
-               "seeker_active", "seeker_mission", "seeker_phase",
+               "detection_fresh", "cam_fps", "processing_fps",
+               "seeker_active", "seeker_mission", "seeker_state",
                "fc_mode",
                "gps_lat", "gps_lon", "rel_alt_m", "heading_deg", "ground_speed_mps",
                "battery_v", "battery_pct",
-               "det_confidence", "det_distance_m")
+               "det_confidence")
 
     def __init__(self, directory, stamp, header, utc_fn=None, uploader=None):
         self.directory = Path(directory)
@@ -37,10 +32,7 @@ class FlightLogs:
         self._uploader = uploader
 
     def _start(self, now, state, metadata):
-        kind = ("seeker" if state.get("seeker_active") else
-                "wasp" if state["wasp_enabled"] else
-                "auto" if state["auto_run"] or state["phase"].startswith("AUTO_")
-                else "semi_auto")
+        kind = state.get("seeker_mission") or "seeker"
         flights_dir = self.directory / "flights"
         flights_dir.mkdir(parents=True, exist_ok=True)
         while True:
@@ -93,8 +85,7 @@ class FlightLogs:
             self._uploader.push_event(self.active["flight_id"], event)
 
     def _changes(self, now, state):
-        for field in ("phase", "detection_fresh", "wasp_stage", "idle_stage",
-                      "seeker_phase", "fc_mode"):
+        for field in ("phase", "detection_fresh", "seeker_state", "fc_mode"):
             value = state.get(field)
             if value != self._previous.get(field):
                 self._event(now, field, previous=self._previous.get(field), value=value)
@@ -119,9 +110,7 @@ class FlightLogs:
                       time_ref=getattr(self, "_last_time_ref", "SYS_UTC"),
                       flight_mode="standby" if self.active is None else self.active["flight_mode"],
                       flight_id="" if self.active is None else self.active["flight_id"],
-                      flight_elapsed_s=elapsed,
-                      idle_remaining_s="" if elapsed == "" else round(
-                          max(0.0, state["idle_limit_s"]-elapsed), 3))
+                      flight_elapsed_s=elapsed)
         suffix = io.StringIO()
         csv.writer(suffix, lineterminator="").writerow(
             values.get(key, "") if values.get(key) is not None else "" for key in self.COLUMNS)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the FC has every parameter WASP requires to launch.
+"""Verify the FC has every parameter the app requires.
 
 Stop wasp-tracker first; it owns the MAVLink serial link while running.
 
@@ -49,7 +49,7 @@ MANDATORY = [
     ("RC_OPTIONS",       lambda v: v is None or not (int(v) & 2), "bit 1 (IGNORE_OVERRIDES) must be CLEAR"),
     ("SYSID_MYGCS",      lambda v: v is not None,            "must be set (matches Jetson sysid)"),
     ("FLTMODE_CH",       lambda v: v is not None and 1 <= v <= 18, "RC channel for mode switch"),
-    ("FLTMODE1",         lambda v: int(v or -1) == 1,        "position 1 of mode switch must be ACRO (1) for WASP launch"),
+    ("FLTMODE1",         lambda v: int(v or -1) == 1,        "position 1 of mode switch must be ACRO (1): the pilot's takeover"),
     ("RC5_OPTION",       lambda v: int(v or 0) == 154,       "channel 5 should be arm/disarm switch (154)"),
 ]
 
@@ -102,7 +102,7 @@ def main():
 
     print()
     if m_fails == 0:
-        print(f"OK  Mandatory: all PASS.  You can fly WASP (throttle takeover + UI SAFEDOWN).")
+        print(f"OK  Mandatory: all PASS.  You can fly the Seeker missions (pilot takeover + ABORT).")
         if g_fails == 0:
             print(f"OK  GPS/Compass: all PASS.  Geofence RTL and Jetson-dead RTL are also live.")
         else:

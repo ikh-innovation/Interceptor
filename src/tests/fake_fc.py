@@ -26,7 +26,7 @@ class FakeArduPilot(threading.Thread):
         self.vfr_on = True
         self.ack_delay = 0.0
         self._pending_acks = []
-        # SafeDown knobs: modes this FC refuses, the landed state it reports
+        # Failsafe knobs: modes this FC refuses, the landed state it reports
         # (None: no EXTENDED_SYS_STATE), the IMU it reports (None: none), and
         # LAND touching down and disarming after land_s seconds.
         self.deny_modes = set()

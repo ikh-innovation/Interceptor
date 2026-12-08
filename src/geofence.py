@@ -1,8 +1,8 @@
-"""Geofence: a polygon of GPS points the WASP must stay inside.
+"""Geofence: a polygon of GPS points the drone must stay inside.
 
-Leaving it during a WASP flight starts SafeDown, which flies back to the GO
-spot and lands (mission.py).  The polygon is drawn or typed on the phone and
-kept in ~/.config/wasp/geofence.json.
+The Seeker missions that use it (M6) brake and fly home (RTL) before the edge
+(seeker_missions.py).  The polygon is drawn or typed on the phone and kept in
+~/.config/wasp/geofence.json.
 """
 import math
 

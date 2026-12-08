@@ -14,9 +14,8 @@ with contextlib.redirect_stdout(io.StringIO()):
     import mjpeg_stream
 
 IDLE = dict(linked=False, armed=False, fc_mode=None, detector="TensorRT", fps=0.0, lat_ms=None,
-            tilt_deg=30.0, target="DRONE", console_seq=0,
-            mission=dict(app="mission", phase="PILOT", gate_why="desk: no FC", levels={}, speeds={},
-                         locked=False, lock_hdg=None, engaged=False, ai_steering=False,
+            tilt_deg=90.0, target="DRONE", console_seq=0,
+            mission=dict(app="mission", phase="PILOT", gate_why="desk: no FC",
                          height_m=None, climb_mps=None, heading_deg=None, vibe=None,
                          det_age_s=None, det_conf=None, target_fresh=False))
 

@@ -173,12 +173,8 @@ def convert_flight(flight_csv, events_jsonl, metadata_json, dst_dir):
         w.writeheader()
         for r in rows:
             phase = r.get("phase", "")
-            if flight_mode == "wasp":
-                gmode = "WASP"
-                gstate = r.get("wasp_stage", "")
-            else:
-                gmode = "SEEKER_AUTO"
-                gstate = phase
+            gmode = "SEEKER"
+            gstate = r.get("seeker_state") or phase
             lock = "1" if r.get("detection_fresh") == "1" else "0"
             w.writerow(dict(
                 sortie_id=flight_id,
@@ -230,53 +226,33 @@ def convert_flight(flight_csv, events_jsonl, metadata_json, dst_dir):
         if etype == "phase":
             detail = f"{prev} -> {value}" if prev else f"-> {value}"
             evtype = "mode_change"
-            if value in ("PUSH", "AI"):
-                evtype = "engage"
-            elif value == "SAFEDOWN":
-                evtype = "e_stop"
-            elif value in ("IDLE", "STOP", "PILOT"):
+            if value == "PILOT":
                 evtype = "abort" if "ABORT" in message else "wave_off"
-            elif value == "WASP_DONE":
-                evtype = "wave_off"
             return evtype, detail, "mission"
         if etype == "detection_fresh":
             if value == 1:
                 return "lock", f"target acquired (was: {prev})", "perception"
             else:
                 return "lock_lost", f"target lost (was: {prev})", "perception"
-        if etype == "wasp_stage":
-            return "mode_change", f"WASP stage: {prev} -> {value}", "guidance"
-        if etype == "idle_stage":
-            if value == "OFF" and prev and prev != "OFF":
-                return "mode_change", f"idle ended ({prev} -> OFF)", "mission"
-            elif value != "OFF":
-                return "mode_change", f"idle: {prev} -> {value}", "mission"
-            return "mode_change", f"idle stage: -> {value}", "mission"
+        if etype == "seeker_state":
+            return "mode_change", f"mission state: {prev} -> {value}", "mission"
         if etype == "mission":
             msg_lower = message.lower()
             if "failsafe" in msg_lower or any(
                     f"fc in {m.lower()}" in msg_lower for m in FAILSAFE_MODES):
                 return "failsafe", message, "fc"
-            if "safedown" in msg_lower or "e-stop" in msg_lower or "emergency" in msg_lower:
+            if "e-stop" in msg_lower or "emergency" in msg_lower:
                 return "e_stop", message, "mission"
             if "abort" in msg_lower:
                 return "abort", message, "mission"
-            if "cue" in msg_lower or "designat" in msg_lower or "asterix" in msg_lower:
-                return "cue_received", message, "guidance"
-            if "launched" in msg_lower or "launch" in msg_lower:
-                return "launch", message, "mission"
             if "target" in msg_lower and "acquired" in msg_lower:
                 return "lock", message, "guidance"
             if "target" in msg_lower and "lost" in msg_lower:
                 return "lock_lost", message, "guidance"
             if "target" in msg_lower and ("camera" in msg_lower or "in the" in msg_lower):
                 return "lock", message, "perception"
-            if "engage" in msg_lower or "push" in msg_lower:
-                return "engage", message, "mission"
             if "pilot" in msg_lower:
                 return "wave_off", message, "pilot"
-            if "idle" in msg_lower:
-                return "mode_change", message, "mission"
             return "mode_change", message, "mission"
         return etype, str(e), "unknown"
 
@@ -343,11 +319,7 @@ def convert_flight(flight_csv, events_jsonl, metadata_json, dst_dir):
                 t_s = safe_float(r["t_s"], 0.0)
                 phase = r.get("phase", "")
                 h = safe_float(r.get("height_m"), 0.0)
-                if phase in ("PUSH", "AI", "WASP_FLIGHT"):
-                    base_current = rnd.uniform(22, 28)
-                elif phase in ("AUTO_CLIMB", "AUTO_ALIGN"):
-                    base_current = rnd.uniform(16, 22)
-                elif h > 0.5:
+                if h > 0.5:
                     base_current = rnd.uniform(12, 16)
                 else:
                     base_current = rnd.uniform(1, 3)
