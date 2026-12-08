@@ -147,3 +147,7 @@ src/.wasp-browser-*/
 
 examples
 jetson-key.json
+flights/
+elkak/
+*.mp4
+*.zip
