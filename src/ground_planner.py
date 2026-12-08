@@ -1180,7 +1180,9 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
   border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
 .row { display:flex; gap:8px; }
 .row > label { flex:1; }
-.check { display:flex; align-items:center; gap:8px; margin:8px 0 4px; font-weight:650; }
+.check { display:flex; align-items:center; gap:8px; margin:8px 0 4px; font-weight:650;
+  color:var(--navy); font-size:14px; cursor:pointer; white-space:nowrap; }
+.check input { width:16px; height:16px; margin:0; flex:none; accent-color:var(--navy); }
 .fine { color:var(--muted); font-size:12px; margin:6px 0 0; }
 .inline { display:flex; gap:8px; align-items:flex-end; }
 .inline input { flex:1; }
