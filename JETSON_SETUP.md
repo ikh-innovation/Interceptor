@@ -1,14 +1,14 @@
 # Jetson Setup: Complete Guide (for Claude or a human)
 
 **Purpose:** Set up a brand-new Jetson Orin Nano Super to fly the Interceptor
-drone — WASP mode, SEEKER mode, ASTERIX integration, GCP cloud dashboard, and
-Firestore flight logging. Every step is here. Follow in order.
+drone in Seeker mode (the test missions M1–M7), with the GCP cloud dashboard and
+Firestore flight logging. This is the `seeker` branch: WASP, ASTERIX, the RFD
+radio and the ground planner are not part of it. Every step is here. Follow in order.
 
 **Reference hardware:**
 - Jetson Orin Nano Super (JetPack 6 / Jetson Linux R36.5.2)
 - TBS LUCID H7 flight controller (ArduCopter) on USB → `/dev/ttyACM0`
 - IMX219 CSI camera (ribbon cable, sensor-id 0)
-- RFD 868x EU radio (4-wire UART, optional)
 - CAN GPS+compass module on FC CAN port
 
 **Network:**
@@ -163,7 +163,7 @@ accepted values. **Never copy sensor calibration IDs.**
   --conn /dev/serial/by-id/usb-ArduPilot_*-if00
 ```
 
-Every line under "App, SafeDown, GPS and ARM checks" must read **OK**:
+Every line under "App, GPS and ARM checks" must read **OK**:
 - `ACRO_TRAINER=0`
 - `RC_OVERRIDE_TIME=1`
 - `FLTMODE_CH=6` (switch: low=ACRO, middle=STABILIZE, high=ALT_HOLD)
@@ -263,7 +263,7 @@ CONF
 | `FC_BAUD` | `115200` | Different baud rate |
 | `CAM_SENSOR_ID` | `0` | Multiple CSI cameras |
 | `CAM_HFOV_DEG` / `CAM_VFOV_DEG` | IMX219 defaults | Different lens/sensor |
-| `MOUNT_TILT_DEG` | `90` (Seeker and Wasp) | The camera is fixed at 90°, looking at the sky |
+| `MOUNT_TILT_DEG` | `90` | The camera is fixed at 90°, looking at the sky |
 | `TARGET_CLASS` | `0` | Different YOLO class |
 | `TARGET_WIDTH_M` | configured in UI | Different target size |
 | `STREAM_QUALITY` | `70` | Trade bandwidth for quality |
@@ -417,9 +417,9 @@ cd "$PROJECT_ROOT"
 Or individually:
 
 ```bash
-"$WASP_PY" src/tests/test_safedown.py
 "$WASP_PY" src/tests/test_seeker_missions.py
-"$WASP_PY" src/tests/test_asterix_eketa.py
+"$WASP_PY" src/tests/test_flight_logging.py
+"$WASP_PY" src/tests/test_camera_modes.py
 ```
 
 All must pass.
@@ -428,16 +428,17 @@ All must pass.
 
 ## Phase 14: Bench test (props OFF!)
 
-**Outdoors, props OFF, controller disarmed:**
+**Outdoors, props OFF:**
 
-1. Power up flat on a level surface.
-2. Mode switch **DOWN** (ACRO). Throttle stick down. Arm switch down.
-3. On the phone UI, tap **ARM** (the app arms the FC; amber 2.5 s countdown).
-4. Tap blue **LAUNCH WASP** (full throttle, no props = safe).
-5. Mode switch **UP** (ALT_HOLD) → SafeDown should engage → RTL → disarm.
-6. Repeat: ARM, LAUNCH, mode switch to **MIDDLE** (STABILIZE) → pilot catch
-   mode, sticks return to pilot. Disarm.
-7. ARM, then tap **SAFEDOWN** on phone → must disarm immediately.
+1. Power up flat on a level surface. Wait for GPS / compass **YES / YES** on the phone.
+2. Mode switch **UP** (ALT_HOLD). Throttle stick **DOWN**. Arm switch down.
+3. Draw a geofence (Geofence button) around the spot.
+4. MISSIONS → **M2 GCS & link** → START: telemetry, commands, RC and video must all pass.
+5. MISSIONS → **M1 Start-up & shut-down** → START: the ARM-block self-test refuses
+   ARM, then the app arms by itself, the motors spin for the set time and it disarms.
+   The result screen must read **PASS**.
+6. Start M1 again and, while the motors spin, move the mode switch **UP → MIDDLE**:
+   the mission must stop sending commands at once ("the pilot has control").
 
 If any step fails, **do not fly.** Debug with:
 
@@ -447,19 +448,18 @@ journalctl --user -u wasp-tracker -f
 
 ---
 
-## Phase 15: SafeDown SITL simulation (optional, ~1 hour)
+## Phase 15: Seeker missions in SITL (optional)
 
-Fly the real app against ArduCopter SITL to verify SafeDown under different
-conditions. Build SITL once:
+Fly the real app's missions against ArduCopter SITL with the real FC parameters
+(M1–M7, ABORT, pilot takeover, blocked ARM, wind and a heavy side). Build SITL once:
 
 ```bash
 git clone --depth 1 --branch Copter-4.6.2 --recurse-submodules --shallow-submodules \
   https://github.com/ArduPilot/ardupilot.git ~/ardupilot
 cd ~/ardupilot && python3 ./waf configure --board sitl && python3 ./waf copter
 cd "$PROJECT_ROOT/src/tests"
-"$WASP_PY" sitl_safedown.py --list          # list scenarios
-"$WASP_PY" sitl_safedown.py -k nominal -j 1 # one scenario
-"$WASP_PY" sitl_safedown.py -j 4            # all, 4 at a time
+"$WASP_PY" sitl_seeker_missions.py -k M3 -j 1   # names containing "M3"
+"$WASP_PY" sitl_seeker_missions.py              # every scenario, 3 at a time
 ```
 
 ---
@@ -494,22 +494,6 @@ sudo journalctl -u nvargus-daemon -n 50
 
 ---
 
-## Laptop: ground planner (for ASTERIX field testing)
-
-On the laptop (same WiFi as the Jetson):
-
-```bash
-cd ~/Documents/Interceptor
-git pull
-python src/ground_planner.py --jetson 192.168.205.160
-```
-
-Open `http://localhost:9000`. Draw targets on the satellite map, hit PLAY to
-send fake ASTERIX CAT062 packets to the Jetson. The drone's cockpit UI shows
-the targets; the pilot picks one and taps SEEK.
-
----
-
 ## Safety checklist before every flight
 
 - [ ] Props tight, arms locked
@@ -520,8 +504,8 @@ the targets; the pilot picks one and taps SEEK.
 - [ ] FC linked: phone UI shows mode (ACRO / STABILIZE / ALT_HOLD)
 - [ ] Mode switch DOWN = ACRO, MIDDLE = STABILIZE, UP = ALT_HOLD
 - [ ] Geofence drawn on the phone (Geofence button)
-- [ ] Pilot can take over at any time: ACRO + throttle > 70%
-- [ ] SAFEDOWN button tested on ground (should disarm)
+- [ ] Pilot can take over at any time: switch UP → MIDDLE, or ACRO + throttle > 70% / CH8
+- [ ] M1 and M2 passed on the ground today
 - [ ] Wind < 5 m/s for first flights
 
 ---
@@ -533,10 +517,8 @@ the targets; the pilot picks one and taps SEEK.
 | Camera black | `sudo systemctl restart nvargus-daemon && systemctl --user restart wasp-tracker` |
 | FC not linked | Check USB cable, `ls /dev/ttyACM*`, restart service |
 | Not on cloud dashboard | `sudo journalctl -u frpc -n 50` — check token/network |
-| ASTERIX no data | Check Jetson WiFi IP, UDP port 8600, run `ground_planner.py` |
-| "Address in use" on laptop | `pkill -f ground_planner` then rerun |
-| Engage question not appearing | Pull latest code, restart service |
-| Pilot can't take over | Mode switch must be in ACRO + throttle > 70% |
+| Mission START stays grey | The mission screen lists what is NOT READY (GPS, battery, switch, fence…) |
+| Pilot can't take over | Switch UP → MIDDLE, or ACRO + throttle > 70% / CH8 |
 
 ---
 
@@ -546,9 +528,10 @@ the targets; the pilot picks one and taps SEEK.
 |----------|---------------|
 | `instructions.md` | Detailed hardware tuning (camera modes, FOV, FC env vars, SITL) |
 | `controller-settings.md` | Every FC parameter the app depends on and why |
-| `pilot-instructions-el.md` | Pilot procedure (Greek) |
+| `HOW-TO-FLY-el-seeker.md` | Flight procedure for the missions (Greek) |
+| `PROJECT-STATUS.md` | What is on this branch and how it fits together |
 | `deploy/gcp/README.md` | First-time GCP relay VM setup (Terraform, Caddy, frps) |
 | `deploy/gcp/NEW_JETSON.md` | Quick 3-step cloud registration (subset of this doc) |
 | `deploy/fc/TBS_LUCID_H7_2026-10-28.param` | Reference FC parameter file |
-| `deploy/wasp-config/*.json` | App settings (profiles, throttle, timers, camera, engine) |
+| `deploy/wasp-config/detection.json` | Detection settings (camera mode, sky gate, engine) |
 | `src/VIDEO_STABILIZATION.md` | Video stabilization details |

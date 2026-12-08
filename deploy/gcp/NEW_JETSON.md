@@ -14,7 +14,7 @@ day-to-day of plugging a new Jetson into the existing relay.
 ## The one rule: pick a unique name and use it everywhere
 
 Every Jetson in the fleet needs a **unique name** — lowercase letters, digits,
-hyphens, 1–63 chars (e.g. `jetson`, `wasp-01`, `wasp-02`, `prototype-a`). That
+hyphens, 1–63 chars (e.g. `jetson`, `seeker-01`, `seeker-02`, `prototype-a`). That
 same name goes into **two places**:
 
 1. `sudo install-frpc.sh --name <NAME>` — becomes the cockpit subdomain:
