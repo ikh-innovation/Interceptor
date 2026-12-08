@@ -40,7 +40,8 @@ Open http://127.0.0.1:9002
 
 The menu at the top left shows the drone this laptop last reached on this
 Wi-Fi, and its address, even when that address is not answering. Press Scan
-to check the network again. Nothing is searched until you press Scan. A
+to check the network again. Type an address and press Add to put a drone
+on the list and connect to it. Nothing is searched until you press Scan. A
 drone on a different Wi-Fi stays hidden. Each one keeps the
 Jetson's own id, so a new Wi-Fi address still finds the same drone. Click
 the drone to connect. The gear on that row

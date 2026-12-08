@@ -158,6 +158,27 @@ class PathTests(unittest.TestCase):
         finally:
             os.remove(path)
 
+    def test_a_typed_address_is_kept_and_selected(self):
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        orig = gp.iface_networks
+        gp.iface_networks = lambda: [("192.168.1.145", 24)]
+        try:
+            book = gp.DroneBook(path)
+            link = gp.Link(book=book)
+            link.add("192.168.1.50")
+            self.assertEqual(link.host, "192.168.1.50")
+            shown = link.live()["drones"]
+            self.assertEqual([row["ip"] for row in shown], ["192.168.1.50"])
+            self.assertFalse(shown[0]["up"])
+            link.add("192.168.1.50", 8080)
+            self.assertEqual([row["ip"] for row in book.list()], ["192.168.1.50"])
+            with self.assertRaises(ValueError):
+                link.add("not-an-ip")
+        finally:
+            gp.iface_networks = orig
+            os.remove(path)
+
     def test_hello_identifies_the_drone(self):
         self.assertTrue(gp.is_drone_hello(b'{"service":"seeker-drone","version":1}'))
         self.assertFalse(gp.is_drone_hello(b'{"service":"other"}'))
@@ -299,6 +320,7 @@ class PlannerHttpTests(unittest.TestCase):
         self.assertIn("The drone searches at", page)
         self.assertIn("Search move", page)
         self.assertIn('id="burger"', page)
+        self.assertIn('id="add-ip"', page)
         self.assertIn('id="rtl"', page)
         self.assertIn(">ABORT<", page)
         with urllib.request.urlopen(self.base + "/logo.svg", timeout=2) as logo:

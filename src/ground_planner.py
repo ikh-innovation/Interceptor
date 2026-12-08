@@ -540,6 +540,19 @@ class Link:
             self.connected = False
         return ip
 
+    def add(self, ip, port=None):
+        """Remember a typed address and connect to it."""
+        ip = self.select(ip, port)
+        with self._lock:
+            port_now = self.port
+        ident = {"id": "", "name": ip}
+        for row in self.book.list():
+            if row.get("ip") == ip and row.get("id") and not str(row["id"]).startswith("ip:"):
+                ident = {"id": row["id"], "name": row.get("name") or ip}
+                break
+        self.book.remember(ip, port_now, ident)
+        return ip
+
     def discover(self):
         """Scan the local network once. Only the Scan button starts this."""
         with self._lock:
@@ -659,7 +672,7 @@ class Link:
                 "seen": saved.get("seen") or "",
                 "up": True,
             })
-        if connected and host and host not in seen:
+        if host and host not in seen:
             saved = by_ip.get(host) or {}
             seen.add(host)
             rows.append({
@@ -668,7 +681,7 @@ class Link:
                 "ip": host,
                 "port": int(saved.get("port") or port),
                 "seen": saved.get("seen") or "",
-                "up": True,
+                "up": bool(connected),
             })
         nets = iface_networks()
         for saved in self.book.list():
@@ -937,7 +950,7 @@ def _handler(link):
                 data = {}
             try:
                 if path == "/api/drone":
-                    ip = link.select(data.get("ip", ""), data.get("port"))
+                    ip = link.add(data.get("ip", ""), data.get("port"))
                     self._json({"ok": True, "host": ip})
                 elif path == "/api/geometry":
                     clean = link.set_geometry(data)
@@ -1064,6 +1077,10 @@ header { display:flex; align-items:center; gap:14px; padding:8px 16px;
 #drawer-back { margin-left:0; margin-right:auto; color:var(--navy); font-weight:650; }
 .drawer-body { padding:14px 16px; overflow:auto; display:flex; flex-direction:column; gap:10px; }
 #drawer-list[hidden], #drawer-gear[hidden] { display:none !important; }
+.add-drone { display:flex; gap:8px; }
+.add-drone input { margin:0; flex:1; min-width:0; }
+.add-drone button { flex:none; border:0; background:var(--navy); color:#fff;
+  border-radius:8px; padding:8px 14px; font-weight:650; }
 #drawer-scan { border:1px solid var(--line); background:#fff; color:var(--navy);
   border-radius:8px; padding:8px 12px; font:inherit; font-weight:650; cursor:pointer; }
 .drone-row { display:flex; gap:8px; align-items:stretch; }
@@ -1173,6 +1190,11 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
   </div>
   <div class="drawer-body" id="drawer-list">
     <button type="button" id="drawer-scan">Scan this network</button>
+    <form id="add-drone" class="add-drone">
+      <input id="add-ip" type="text" inputmode="decimal" placeholder="192.168.1.188"
+             autocomplete="off" spellcheck="false" aria-label="Drone IP">
+      <button type="submit">Add</button>
+    </form>
     <p id="drawer-empty">No drone on this network.</p>
     <div id="drawer-drones"></div>
   </div>
@@ -1422,6 +1444,20 @@ document.getElementById("drawer-back").addEventListener("click", function(){
   document.getElementById("drawer-title").textContent = "Drones";
 });
 document.getElementById("drawer-scan").addEventListener("click", function(){ fetch("/api/discover"); });
+document.getElementById("add-drone").addEventListener("submit", function(ev){
+  ev.preventDefault();
+  var raw = document.getElementById("add-ip").value.trim();
+  if (!raw) return;
+  var ip = raw, port = 8080, cut = raw.lastIndexOf(":");
+  if (cut > 0 && /^\d+$/.test(raw.slice(cut + 1))) {
+    ip = raw.slice(0, cut);
+    port = parseInt(raw.slice(cut + 1), 10);
+  }
+  post("/api/drone", {ip: ip, port: port}).then(function(j){
+    showErr(j);
+    if (j && j.ok) document.getElementById("add-ip").value = "";
+  });
+});
 function connectDrone(row) {
   post("/api/drone", {ip: row.ip, port: row.port}).then(showErr);
 }
