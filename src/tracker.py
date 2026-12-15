@@ -42,7 +42,7 @@ def shrink_to(img, w, h):
 # Ground-planner commands the mission answers (mission.command); every other
 # key the HTTP server accepts is the tracker's own (detection, camera).
 MISSION_KEYS = ("abort", "rtl", "fence", "target", "go", "clear", "param",
-                 "engage", "lock_s", "hit")
+                 "engage", "lock_s", "hit", "auto_rtl")
 TRACKER_KEYS = ("mode", "sens", "sky", "follow", "cam", "engine", "stabilization")
 
 class SkyDetector:
@@ -1466,8 +1466,11 @@ class DroneTracker:
     def _tell_target(self, fused, cx, cy):
         """Hand the box, or the tracker's prediction of it, to the GUIDED follower.
 
-        A frame with no box does not clear the last one. The follower keeps
-        that aim for two seconds and then goes back to the search pattern.
+        A frame with no box does not clear the last one. While looking, the
+        follower keeps that aim for two seconds and then goes back to the
+        search. With Auto RTL ticked, three seconds without a box after the
+        chase has started sends it home. Unticked, that loss returns to the
+        search too.
         """
         m = getattr(self.ap, "mission", None)
         if m is None or not hasattr(m, "target"):

@@ -119,6 +119,8 @@ def command(m, key, value, now=None):
         return ""
     if key == "engage":
         return m.target.set_auto_engage(value)
+    if key == "auto_rtl":
+        return m.target.set_auto_rtl(value)
     if key == "lock_s":
         return m.target.set_lock_s(value)
     if key == "hit":

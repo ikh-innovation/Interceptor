@@ -93,7 +93,7 @@ class MJPEGServer:
 
     CONTROL_KEYS = ("mode", "sky", "follow", "cam", "engine", "stabilization",
                     "def", "fence", "target", "go", "clear", "param",
-                    "engage", "lock_s", "hit")
+                    "engage", "lock_s", "hit", "auto_rtl")
     # abort and rtl are not lease-gated: either client can land or fly home.
     ALL_KEYS = CONTROL_KEYS + ("abort", "rtl")
     LEASE_S = 2.0

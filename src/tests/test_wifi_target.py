@@ -305,10 +305,54 @@ class WifiTargetTests(unittest.TestCase):
         self.assertGreater(fast, slow * 2)
         self.assertEqual(fc_c.params["WPNAV_SPEED"], 2000.0)
         self.assertAlmostEqual(fc_c.params["WPNAV_ACCEL"], 687.0, delta=1.0)
-        # No new box: coast on the last one, then resume the search.
+        self.assertTrue(centred._auto_rtl)
+        # No new box yet: still inside the 3 s chase coast.
         self._clock(centred, fc_c, StubMission(), 2.4)
-        self.assertEqual(centred.state, "FOLLOWING")
+        self.assertEqual(centred.state, "ENGAGE")
+        self.assertEqual(fc_c.mode_name, "GUIDED")
+        self.assertEqual(fc_c.params["WPNAV_SPEED"], 2000.0)
+        # Sight gone for 3 s while already going toward the target: RTL.
+        self._clock(centred, fc_c, StubMission(), 1.0)
+        self.assertEqual(centred.state, "RTL")
+        self.assertEqual(fc_c.mode_name, "RTL")
         self.assertEqual(fc_c.params["WPNAV_SPEED"], 1500.0)
+
+    def test_a_lost_look_returns_to_the_search(self):
+        wt, fc, mission = _airborne()
+        fc.params["WPNAV_SPEED"] = 1500.0
+        wt.set_auto_engage("1")
+        wt.set_lock_s(2.0)
+        self._clock(wt, fc, mission, 1.0, sight=(80, 0, 640, 480, 20, 20))
+        self.assertEqual(wt.state, "LOOK")
+        self._clock(wt, fc, mission, 2.4)
+        self.assertEqual(wt.state, "FOLLOWING")
+        self.assertEqual(fc.mode_name, "GUIDED")
+        self.assertNotIn("RTL", fc.modes)
+        self.assertEqual(fc.params["WPNAV_SPEED"], 1500.0)
+
+        held, fc_h, mission_h = _airborne()
+        held.set_auto_engage("0")
+        self._clock(held, fc_h, mission_h, 1.0, sight=(0, 0, 640, 480, 20, 20))
+        self.assertEqual(held.state, "LOOK")
+        self._clock(held, fc_h, mission_h, 2.4)
+        self.assertEqual(held.state, "FOLLOWING")
+        self.assertEqual(fc_h.mode_name, "GUIDED")
+        self.assertNotIn("RTL", fc_h.modes)
+
+    def test_engage_loss_without_auto_rtl_returns_to_the_search(self):
+        wt, fc, mission = _airborne()
+        fc.params["WPNAV_SPEED"] = 1500.0
+        wt.set_auto_engage("1")
+        wt.set_auto_rtl("0")
+        wt.set_lock_s(0.4)
+        wt.set_hit_mps(20)
+        self._clock(wt, fc, mission, 1.0, sight=(0, 0, 640, 480, 20, 20))
+        self.assertEqual(wt.state, "ENGAGE")
+        self._clock(wt, fc, mission, 2.4)
+        self.assertEqual(wt.state, "FOLLOWING")
+        self.assertEqual(fc.mode_name, "GUIDED")
+        self.assertNotIn("RTL", fc.modes)
+        self.assertEqual(fc.params["WPNAV_SPEED"], 1500.0)
 
     def test_a_level_target_keeps_the_speed_ceiling(self):
         # In the 15° camera a same-height target sits about 15° below the
@@ -330,6 +374,11 @@ class WifiTargetTests(unittest.TestCase):
         m = Mission(None)
         self.assertEqual(command(m, "engage", "1"), "")
         self.assertTrue(m.target._auto)
+        self.assertTrue(m.target._auto_rtl)
+        self.assertEqual(command(m, "auto_rtl", "0"), "")
+        self.assertFalse(m.target._auto_rtl)
+        self.assertEqual(command(m, "auto_rtl", "1"), "")
+        self.assertTrue(m.target._auto_rtl)
         self.assertEqual(command(m, "lock_s", "3.5"), "")
         self.assertEqual(m.target._lock_s, 3.5)
         self.assertEqual(command(m, "hit", "12"), "")

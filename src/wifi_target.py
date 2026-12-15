@@ -14,6 +14,9 @@ Safety:
     (or outside it), including during the climb, the follower commands RTL.
   * Target stale for TARGET_STALE_S → hover in place; stale for
     TARGET_LOST_S → RTL.
+  * A box lost while looking returns to the search after VISUAL_LOST_S.
+    With Auto RTL on, a box lost after the chase has started returns home
+    after ENGAGE_LOST_S. With it off, that loss returns to the search.
 """
 from __future__ import annotations
 
@@ -39,7 +42,8 @@ TARGET_LOST_S  = 15.0    # no update: RTL
 CAM_TILT_DEG  = 15.0
 H_FOV_DEG     = 62.2
 V_FOV_DEG     = 48.8
-VISUAL_LOST_S = 2.0      # no box (and no prediction) for this long: resume search
+VISUAL_LOST_S = 2.0      # look: no box this long, resume the search
+ENGAGE_LOST_S = 3.0      # engage only: no box this long, RTL
 LOCK_S_DEFAULT = 2.0
 HIT_MPS_DEFAULT = 35.0
 # Copter 4.6 documents WPNAV_SPEED up to 2000 cm/s. It only clamps the
@@ -102,6 +106,7 @@ class WifiTarget:
         self._sight = None           # (err_x, err_y, fw, fh, bbox_w, bbox_h)
         self._sight_t = 0.0
         self._auto = False
+        self._auto_rtl = True
         self._lock_s = LOCK_S_DEFAULT
         self._hit_mps = HIT_MPS_DEFAULT
         self._lock_since = None
@@ -110,6 +115,11 @@ class WifiTarget:
         self._vis_t = 0.0
         self._az_f = self._el_f = None
         self._az_prev = self._el_prev = None
+        self._az_rate = self._el_rate = 0.0
+        self._az_rate_f = self._el_rate_f = None
+        self._w_f = self._w_prev = None
+        self._w_rate = 0.0
+        self._w_rate_f = None
         self._chase_since = None
         self._a_cmd = 0.0            # forward accel, slewed so the pitch can be followed
         self._vn = self._ve = self._vd = 0.0
@@ -168,6 +178,12 @@ class WifiTarget:
     def set_auto_engage(self, on):
         with self._lock:
             self._auto = str(on).strip().lower() in ("1", "true", "on", "yes")
+        return ""
+
+    def set_auto_rtl(self, on):
+        """After a chase has started, a box gone for 3 s flies home."""
+        with self._lock:
+            self._auto_rtl = str(on).strip().lower() in ("1", "true", "on", "yes")
         return ""
 
     def set_lock_s(self, value):
@@ -296,6 +312,7 @@ class WifiTarget:
             target=dict(lat=tgt[0], lon=tgt[1], alt=tgt[2]) if tgt else None,
             target_age=round(self.now - self._target_t, 1) if self._target_t else None,
             auto_engage=self._auto,
+            auto_rtl=self._auto_rtl,
             lock_s=self._lock_s,
             hit_mps=self._hit_mps,
             speed_mps=round(self._speed_cmd, 1),
@@ -434,12 +451,24 @@ class WifiTarget:
                 continue
 
             # A box (or its prediction) takes over, even if the search point
-            # is briefly stale. The search is used again once the box is gone.
+            # is briefly stale. Look goes back to the search. A chase that
+            # has already started goes home when Auto RTL is on.
             if self._visual_locked():
                 self._guide_visual()
                 yield
                 continue
-            if self.state in ("LOOK", "ENGAGE"):
+            if self.state == "ENGAGE" and self._auto_rtl:
+                self.log("[TARGET] engage lost — RTL")
+                self._leave_visual()
+                b.request_mode("RTL")
+                self.state = "RTL"
+                yield
+                continue
+            if self.state == "ENGAGE":
+                self.log("[TARGET] engage lost — back to the search")
+                self._leave_visual()
+                self.state = "FOLLOWING"
+            if self.state == "LOOK":
                 self.log("[TARGET] visual lost — back to the search")
                 self._leave_visual()
                 self.state = "FOLLOWING"
@@ -500,15 +529,25 @@ class WifiTarget:
             sight, seen = self._sight, self._sight_t
         if sight is None or seen <= 0.0:
             return False
-        return (self.now - seen) < VISUAL_LOST_S
+        chasing_home = self.state == "ENGAGE" and self._auto_rtl
+        limit = ENGAGE_LOST_S if chasing_home else VISUAL_LOST_S
+        return (self.now - seen) < limit
 
     def _guide_visual(self):
-        """Hold and yaw onto the box, then engage if that option is on."""
+        """Hold and yaw onto the box, then engage if that option is on.
+
+        A box already running out of the lens does not wait out the whole lock.
+        """
         if self._lock_since is None:
             self._lock_since = self.now
             self._yaw_cmd = None
             self._az_f = self._el_f = None
             self._az_prev = self._el_prev = None
+            self._az_rate = self._el_rate = 0.0
+            self._az_rate_f = self._el_rate_f = None
+            self._w_f = self._w_prev = None
+            self._w_rate = 0.0
+            self._w_rate_f = None
             self._chase_since = None
             self._a_cmd = 0.0
             self._rel = None
@@ -525,13 +564,17 @@ class WifiTarget:
         if self.state != "ENGAGE":
             self.state = "LOOK"
             if self._auto:
-                # Ceilings up now, so the lead can build during the lock.
+                # Ceilings up now, so the speed can build during the lock.
                 # The command, not the ceiling, is what limits the pitch.
                 if self._params_saved is None:
                     self._hold_params(self._engage_param_values())
             else:
                 self._ease_stop()
-            if self._auto and (self.now - self._lock_since) >= self._lock_s:
+            # Start toward the target only while the box is still arriving.
+            # A look that has already lost it keeps the last aim, then
+            # returns to the search. It does not chase a frozen picture
+            # and then come home.
+            if self._auto and self._sight_fresh(0.05) and self._lock_done():
                 self._enter_engage()
                 self.state = "ENGAGE"
         dt = 0.05
@@ -601,6 +644,7 @@ class WifiTarget:
         damp = _clamp(0.45 * rate, -abs(filt), abs(filt))
         setattr(self, slot, filt)
         setattr(self, slot.replace("_f", "_prev"), filt)
+        setattr(self, slot.replace("_f", "_rate"), rate)
         cmd = filt + damp
         band = math.radians(2.0)
         if abs(cmd) < band:
@@ -641,14 +685,49 @@ class WifiTarget:
             seen = self._sight_t
         return seen > 0.0 and (self.now - seen) <= max(0.12, dt * 1.5)
 
-    def _command_center(self, dt, chase):
-        """Put the box on the crosshair. After the lock, close along the nose.
+    def _lock_done(self):
+        """The centering lock is over, or the box is leaving and will not wait."""
+        if self._lock_since is None:
+            return False
+        held = self.now - self._lock_since
+        if held >= self._lock_s:
+            return True
+        # A static offset still waits the whole lock. A box running outward,
+        # or one the nose is already on and that is sliding, does not.
+        if held < 0.4:
+            return False
+        sight = self._sight_now()
+        rate = self._az_rate_f
+        if sight is None or rate is None:
+            return False
+        az, _el, _bw, _fw = self._angles(sight)
+        # The nose is already on a target that is sliding across the frame.
+        # The rest of the lock would be spent at zero speed.
+        if abs(az) <= math.radians(8.0) and abs(rate) > math.radians(8.0):
+            return True
+        if abs(az) <= math.radians(10.0):
+            return False
+        if az * rate <= 0.0:
+            return False
+        return abs(rate) > math.radians(10.0)
 
-        Yaw removes azimuth. Climb and descent remove elevation. Forward
-        acceleration is the nose-down pitch, and that pitch lifts the box in
-        the frame, so the accel stays inside the lens and changes slowly
-        enough for the climb to follow. Lateral velocity is not commanded
-        from azimuth. That roll fights the yaw.
+    def _smooth_rate(self, slot, raw, dt):
+        """Low-pass a sight rate. The lead must not chase pixel jitter."""
+        prev = getattr(self, slot)
+        if prev is None:
+            smoothed = raw
+        else:
+            smoothed = prev + (dt / (0.25 + dt)) * (raw - prev)
+        setattr(self, slot, smoothed)
+        return smoothed
+
+    def _command_center(self, dt, chase):
+        """Yaw onto the box, hold the target's height, then close along the nose.
+
+        The camera looks 15° up, so a level target sits low in the frame.
+        Altitude follows its elevation above the horizon, not that offset.
+        Yaw aims about half a second ahead. Forward speed uses the box where
+        it is now. A centered chase may pitch a little further.
         """
         b = self.b
         sight = self._sight_now()
@@ -663,14 +742,29 @@ class WifiTarget:
             pitch = 0.0
         cmd_az = self._shape_error("_az_f", az, dt)
         cmd_el = self._shape_error("_el_f", el_cam, dt)
+        az_rate = self._smooth_rate("_az_rate_f", self._az_rate, dt)
+        # About a second ahead, so a crossing target is cut off rather than
+        # followed from behind. A static box has no rate, so the aim stays on it.
+        lead_az = _clamp(az_rate * 1.0, -math.radians(18.0), math.radians(18.0))
+        # Horizon elevation. Pitch + 15° + camera angle. A level target is 0
+        # even though it is 15° below the crosshair.
+        world_el = pitch + math.radians(CAM_TILT_DEG) + el_cam
+        cmd_w = self._shape_error("_w_f", world_el, dt)
+        w_rate = self._smooth_rate("_w_rate_f", self._w_rate, dt)
+        lead_w = _clamp(w_rate * 0.5, -math.radians(8.0), math.radians(8.0))
+        el_fly = cmd_w + lead_w
         with self._lock:
             v_max = self._hit_mps
         if chase:
             if self._chase_since is None:
                 self._chase_since = self.now
             ramp = _clamp((self.now - self._chase_since) / 0.6, 0.0, 1.0)
-            az_k = max(0.0, 1.0 - abs(cmd_az) / math.radians(28.0))
-            excess = max(0.0, abs(cmd_el) - math.radians(12.0))
+            # Zero out near 46°, past the ±31° lens. The cut uses the aim,
+            # so the intentional lead is not treated as a box in the corner.
+            # Height uses the horizon: the 15° mount is not a reason to slow.
+            aim_err = cmd_az + lead_az
+            az_k = max(0.0, 1.0 - abs(aim_err) / math.radians(46.0))
+            excess = max(0.0, abs(el_fly) - math.radians(12.0))
             el_k = max(0.2, 1.0 - excess / math.radians(22.0))
             s = v_max * az_k * el_k * ramp
             vd_cap = min(8.0, v_max)
@@ -684,7 +778,16 @@ class WifiTarget:
         half = math.radians(V_FOV_DEG) * 0.5
         guard = math.radians(6.0)
         el_level = el_cam + pitch
-        room_down = _clamp(half - guard - el_level, 0.0, math.radians(14.0))
+        # Extra pitch when the nose is on the aim and either the box is on
+        # the crosshair or the target is already at the right height. A level
+        # target sits ~15° low in this camera even when the height is right.
+        on_cross = (chase and abs(cmd_az + lead_az) < math.radians(6.0)
+                    and (abs(cmd_el) < math.radians(6.0)
+                         or abs(el_fly) < math.radians(6.0)))
+        # 14° while the box is off the crosshair. On it, the lens still
+        # limits the nose: half the vertical field minus the guard.
+        pitch_cap = math.radians(20.0 if on_cross else 14.0)
+        room_down = _clamp(half - guard - el_level, 0.0, pitch_cap)
         room_up = _clamp(half - guard + el_level, math.radians(2.0), math.radians(10.0))
         a_down = g * math.tan(room_down)
         a_up = g * math.tan(room_up)
@@ -699,14 +802,14 @@ class WifiTarget:
             base_right = -self._vn * sy + self._ve * cy
             vd_now = self._vd
         # No backward bias. A held nose-up speed runs away and the box hunts.
-        # Climb is what centers a target above the boresight.
+        # Height comes from the horizon elevation, below.
         err = s - base_along
         if err >= 0.0:
             a_want = min(a_down, err / dt)
         else:
             a_want = max(-a_up, err / dt)
-        # About 8°/s of pitch near level, so the vertical loop can keep up.
-        jerk = 1.4
+        # About 8°/s of pitch near level, a bit quicker once the box is centered.
+        jerk = 2.0 if on_cross else 1.4
         self._a_cmd += _clamp(a_want - self._a_cmd, -jerk * dt, jerk * dt)
         v_along = base_along + self._a_cmd * dt
         if err >= 0.0:
@@ -725,22 +828,23 @@ class WifiTarget:
             self._vn *= v_max / sp
             self._ve *= v_max / sp
             v_along = self._vn * cy + self._ve * sy
-        # Full vertical speed at 8° off the crosshair, then less. While the
-        # box is near the center, also climb with the closure so a closing
-        # range does not walk a level target up the 15° mount.
-        vd_fb = -_clamp(cmd_el * (vd_cap / math.radians(8.0)), -vd_cap, vd_cap)
-        vd_ff = 0.0
-        if chase and abs(el_cam) < math.radians(8.0) and v_along > 0.0:
-            rel = _clamp(pitch + math.radians(CAM_TILT_DEG),
-                         math.radians(-35.0), math.radians(35.0))
-            vd_ff = -v_along * math.tan(rel)
-        vd_d = _clamp(vd_fb + vd_ff, -vd_cap, vd_cap)
+        # Full vertical speed at 8° above or below the horizon. While closing,
+        # also fly along that line of sight. The two are not added: the
+        # stronger one in the right direction wins, so a level target holds
+        # its height instead of diving to the crosshair.
+        vd_fb = -_clamp(el_fly * (vd_cap / math.radians(8.0)), -vd_cap, vd_cap)
+        vd_los = 0.0
+        if chase and v_along > 0.0:
+            vd_los = -v_along * math.tan(
+                _clamp(el_fly, math.radians(-30.0), math.radians(30.0)))
+        vd_d = min(vd_fb, vd_los) if el_fly >= 0.0 else max(vd_fb, vd_los)
+        vd_d = _clamp(vd_d, -vd_cap, vd_cap)
         a_v = 8.0
         self._vd = vd_now + _clamp(vd_d - vd_now, -a_v * dt, a_v * dt)
         self._vd = _clamp(self._vd, -vd_cap, vd_cap)
         self._speed_cmd = math.hypot(self._vn, self._ve)
         b.guided_velocity(self._vn, self._ve, self._vd,
-                          yaw_deg=self._yaw_toward(yaw, az, dt))
+                          yaw_deg=self._yaw_toward(yaw, az + lead_az, dt))
 
     def _engage_param_values(self):
         """FC ceilings for this engage. The command itself may be slower."""
@@ -815,6 +919,11 @@ class WifiTarget:
         self._yaw_cmd = None
         self._az_f = self._el_f = None
         self._az_prev = self._el_prev = None
+        self._az_rate = self._el_rate = 0.0
+        self._az_rate_f = self._el_rate_f = None
+        self._w_f = self._w_prev = None
+        self._w_rate = 0.0
+        self._w_rate_f = None
         self._chase_since = None
         self._a_cmd = 0.0
         self._lock_since = None

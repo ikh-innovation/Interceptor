@@ -46,12 +46,17 @@ class PathTests(unittest.TestCase):
         link = gp.Link.__new__(gp.Link)
         link._lock = threading.Lock()
         link.auto_engage = False
+        link.auto_rtl = True
         link.lock_s = 2.0
         link.hit_mps = 35.0
         aimed = link._target_fields(37.9, 23.7, 40, point["heading"])
+        self.assertEqual(aimed["auto_rtl"], "1")
         self.assertTrue(aimed["target"].endswith(",90.4"))
+        link.set_options(dict(auto=False, lock_s=2, hit=35, auto_rtl=False))
         plain = link._target_fields(37.9, 23.7, 40, None)
         self.assertEqual(plain["target"].count(","), 2)
+        self.assertEqual(plain["auto_rtl"], "0")
+        self.assertEqual(plain["engage"], "0")
 
     def test_line_ping_pongs(self):
         a = (37.9, 23.7)
@@ -363,6 +368,8 @@ class PlannerHttpTests(unittest.TestCase):
         self.assertIn('id="rtl"', page)
         self.assertIn(">ABORT<", page)
         self.assertIn("Auto-engage", page)
+        self.assertIn('id="auto-rtl" type="checkbox" checked', page)
+        self.assertIn("Auto RTL", page)
         self.assertIn('id="hit"', page)
         self.assertIn('id="plot"', page)
         self.assertIn('id="plot-close"', page)

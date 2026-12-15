@@ -68,7 +68,10 @@ python3 src/ground_planner.py --drone 192.168.x.x
    or descend to put the box on the crosshair, still in GUIDED. With
    Auto-engage off it holds position and yaws. With Auto-engage on, the lock
    time is spent only on centering. If the box and its prediction are gone
-   for 2 seconds, it goes back to the search pattern.
+   for 2 seconds while it is still looking, it goes back to the search
+   pattern. **Auto RTL** is ticked unless you clear it. Once the chase has
+   started, the same loss for 3 seconds sends it home. Clear the tick and
+   that loss returns to the search.
 4. **Auto-engage** is off unless you tick it. Off: it keeps looking and holds.
    On: for **Lock** seconds (default 2) it centers the box, including a target
    above the camera, and does not chase yet. Then it flies toward the target

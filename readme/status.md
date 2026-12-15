@@ -57,8 +57,11 @@ The flight has three GUIDED phases:
    Jetson raises the FC speed and acceleration ceilings and restores them
    afterwards.
 
-The box and its prediction gone for 2 s: back to the search. The planner gone
-for 5 s: hover. Gone for 15 s: RTL.
+While it is still looking, the box and its prediction gone for 2 s: back to
+the search. Auto RTL is ticked unless you clear it: once the chase has
+started, the box gone for 3 s is RTL. Clear the tick and that loss returns
+to the search.
+The planner gone for 5 s: hover. Gone for 15 s: RTL.
 
 ## 2. Hardware and software baseline
 
@@ -106,11 +109,13 @@ altitude. A point holds the heading aimed on the map. A line ping-pongs. A
 circle orbits. A camera box yaws the nose onto it and climbs or descends to
 center it, still in GUIDED. Auto-engage off holds there. Auto-engage on, off
 unless ticked, spends the lock centering and then chases, up to the hit-speed
-ceiling, pitching only as far as the box stays in the frame. The box gone for
-2 s returns to the
-pattern. No update for 5 s hovers; no update for 15 s returns home. The
-geofence margin (15 m) and the 120 m cap also return home. ABORT lands on
-the spot. The pilot takes over by leaving GUIDED with the mode switch.
+ceiling, pitching only as far as the box stays in the frame. While looking,
+the box gone for 2 s returns to the pattern. Auto RTL is ticked unless you
+clear it: once the chase has started, the box gone for 3 s returns home.
+Clear the tick and that loss returns to the search. No update for 5 s
+hovers; no update for 15 s returns home. The geofence margin (15 m) and the
+120 m cap also return home. ABORT lands on the spot. The pilot takes over
+by leaving GUIDED with the mode switch.
 
 ## 5. Drone API and laptop
 

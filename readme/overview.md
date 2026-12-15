@@ -22,8 +22,11 @@ All of this stays in GUIDED.
    box is well off the crosshair. The nose only pitches as far as the box can
    stay in the frame.
 
-The box gone for 2 s returns to the search. The planner gone for 5 s hovers,
-and for 15 s returns home. The pilot takes over by moving the mode switch off
+While it is still looking, the box gone for 2 s returns to the search. Auto
+RTL is ticked unless you clear it: once the chase has started, the box gone
+for 3 s returns home. Clear the tick and that loss returns to the search. The
+planner gone for 5 s hovers, and for 15 s returns home. The pilot takes over
+by moving the mode switch off
 GUIDED. The fence, the 120 m cap, RTL, and ABORT stay. RTL flies home. ABORT
 lands on the spot.
 

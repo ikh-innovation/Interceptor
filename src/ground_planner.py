@@ -590,6 +590,7 @@ class Link:
         self.geom_t0 = 0.0
         self.target_now = None
         self.auto_engage = False
+        self.auto_rtl = True
         self.lock_s = 2.0
         self.hit_mps = 35.0
         self._lock = threading.Lock()
@@ -728,10 +729,11 @@ class Link:
         return clean
 
     def set_options(self, raw):
-        """Auto-engage, how long the box must stay locked, and the hit-speed ceiling."""
+        """Auto-engage, Auto RTL, the lock time, and the hit-speed ceiling."""
         if not isinstance(raw, dict):
             raise ValueError("options")
         auto = bool(raw.get("auto"))
+        auto_rtl = bool(raw.get("auto_rtl", True))
         try:
             lock_s = float(raw.get("lock_s", 2))
             hit = float(raw.get("hit", 35))
@@ -741,19 +743,22 @@ class Link:
             raise ValueError("lock time 0.5–10 s, hit speed 5–35 m/s")
         with self._lock:
             self.auto_engage = auto
+            self.auto_rtl = auto_rtl
             self.lock_s = lock_s
             self.hit_mps = hit
-        return dict(auto=auto, lock_s=lock_s, hit=hit)
+        return dict(auto=auto, auto_rtl=auto_rtl, lock_s=lock_s, hit=hit)
 
     def _target_fields(self, lat, lon, alt, heading=None):
         with self._lock:
-            auto, lock_s, hit = self.auto_engage, self.lock_s, self.hit_mps
+            auto, auto_rtl, lock_s, hit = (
+                self.auto_engage, self.auto_rtl, self.lock_s, self.hit_mps)
         target = "%.7f,%.7f,%.1f" % (lat, lon, float(alt))
         if heading is not None:
             target += ",%.1f" % (float(heading) % 360.0)
         return dict(
             target=target,
             engage="1" if auto else "0",
+            auto_rtl="1" if auto_rtl else "0",
             lock_s="%.2f" % lock_s,
             hit="%.1f" % hit)
 
@@ -1449,6 +1454,7 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
       </div>
       <p id="aim">The drone searches at 40 m.</p>
       <label class="check"><input id="auto" type="checkbox"> Auto-engage</label>
+      <label class="check"><input id="auto-rtl" type="checkbox" checked> Auto RTL</label>
       <div class="row">
         <label>Lock s
           <input id="lock" type="number" value="2" min="0.5" max="10" step="0.5">
@@ -1457,7 +1463,7 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
           <input id="hit" type="number" value="35" min="5" max="35" step="1">
         </label>
       </div>
-      <p class="fine">Off: look at the box and hold. On: the lock time is spent centering the box, including a target above the camera, then it chases and holds the box on the crosshair. The nose only pitches as far as the box can stay in the frame. Hit speed is the chase ceiling, from 5 to 35 m/s.</p>
+      <p class="fine">Off: look at the box and hold. On: the lock time is spent centering the box, including a target above the camera, then it chases and holds the box on the crosshair. The nose only pitches as far as the box can stay in the frame. Hit speed is the chase ceiling, from 5 to 35 m/s. Auto RTL, ticked unless you clear it: once the chase has started, a box gone for 3 seconds flies home. Unticked, that loss returns to the search.</p>
     </section>
     <div id="armed">Armed</div>
     <div class="actions">
@@ -1523,11 +1529,13 @@ function pushNumbers() {
 function pushOptions() {
   post("/api/options", {
     auto: document.getElementById("auto").checked,
+    auto_rtl: document.getElementById("auto-rtl").checked,
     lock_s: Number(document.getElementById("lock").value || 2),
     hit: Number(document.getElementById("hit").value || 35)
   }).then(showErr);
 }
 document.getElementById("auto").addEventListener("change", pushOptions);
+document.getElementById("auto-rtl").addEventListener("change", pushOptions);
 document.getElementById("lock").addEventListener("change", pushOptions);
 document.getElementById("hit").addEventListener("change", pushOptions);
 function hideAsk() { document.getElementById("ask").classList.remove("show"); }
