@@ -60,25 +60,26 @@ python3 src/ground_planner.py --drone 192.168.x.x
 1. Status reads **connected**. GPS has a fix. The camera picture is live.
 2. Draw a **point**, a **line**, or a **circle**. Set the target altitude and,
    for a line or circle, the speed. The moving marker is the target the drone
-   is being sent, five times a second. A point holds. A line or a circle is
-   flown as that marker moves.
+   is being sent, five times a second. A point holds the heading you aim on
+   the map, on the way there and while it searches. A line or a circle is
+   flown as that marker moves, nose along the track.
 3. The camera is fixed **15° above the horizon** (`camera-mount-15.png`).
-   While it is searching, a bounding box makes it yaw onto the box, still in
-   GUIDED, at the same height. With Auto-engage off it slows to a stop at
-   about 1 m/s² and holds. With Auto-engage on it keeps the closing speed it
-   already has and matches the target's sideways speed. If the box and its
-   prediction are gone for 2 seconds, it goes back to the search pattern.
-4. **Auto-engage** is off unless you tick it. Off: it keeps looking. On:
-   after **Lock** seconds (default 2) it flies a collision course, the
-   target's velocity plus a closing speed along the line of sight. **Hit m/s**
-   is the chase ceiling (default 35, from 5 to 35). The drone uses less of
-   that ceiling when the box is near the edge of the picture or the turn
-   would be too hard. Roll builds the sideways lead, and pitch stays small
-   enough that the box remains in the picture. While it is looking with
-   Auto-engage on, and during the engage, the Jetson raises the controller's
-   speed and acceleration ceilings, and puts the old values back when the box
-   is lost or the engage ends. The saved board speed stays 20 m/s, so RTL
-   stays at 20 m/s. Climb during the chase stays at 10 m/s.
+   While it is searching, a bounding box makes it yaw onto the box and climb
+   or descend to put the box on the crosshair, still in GUIDED. With
+   Auto-engage off it holds position and yaws. With Auto-engage on, the lock
+   time is spent only on centering. If the box and its prediction are gone
+   for 2 seconds, it goes back to the search pattern.
+4. **Auto-engage** is off unless you tick it. Off: it keeps looking and holds.
+   On: for **Lock** seconds (default 2) it centers the box, including a target
+   above the camera, and does not chase yet. Then it flies toward the target
+   and keeps the box on the crosshair. The nose only pitches as far as the
+   box can stay in the frame. **Hit m/s** is the chase ceiling
+   (default 35, from 5 to 35). The drone uses less of that ceiling while the
+   box is well off the crosshair. While it is looking with Auto-engage on, and
+   during the engage, the Jetson raises the controller's speed and acceleration
+   ceilings, and puts the old values back when the box is lost or the engage
+   ends. The saved board speed stays 20 m/s, so RTL stays at 20 m/s. Climb
+   during the chase stays at 10 m/s.
 5. Optional: draw a **fence** (at least three corners, Finish). The drone must
    be inside it. Clear fence removes it. The fence cannot be changed while it
    is following.

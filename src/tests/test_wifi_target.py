@@ -241,6 +241,49 @@ class WifiTargetTests(unittest.TestCase):
         self.assertEqual(wt.state, "LOOK")
         self.assertFalse(fc.vels)
 
+    def test_a_point_holds_the_look_heading(self):
+        wt, fc, mission = _airborne()
+        wt.set_look(90)
+        time.sleep(0.3)
+        fc.vels.clear()
+        _pump(wt, fc, mission, 3)
+        self.assertTrue(fc.vels)
+        self.assertAlmostEqual(fc.vels[-1][3], 90.0, delta=1.0)
+
+        held, fc_h, mission_h = _airborne(target=(37.90, 23.70, 40.0))
+        fc_h._alt = 40.0
+        fc_h.gotos.clear()
+        held.set_look(180)
+        held.set_target(37.90, 23.70, 40.0)
+        held._target_t = time.perf_counter()
+        time.sleep(0.6)
+        _pump(held, fc_h, mission_h, 3)
+        self.assertTrue(fc_h.gotos)
+        self.assertAlmostEqual(fc_h.gotos[-1][3], 180.0, delta=1.0)
+
+        plain, fc_p, mission_p = _airborne(target=(37.90, 23.70, 40.0))
+        fc_p._alt = 40.0
+        fc_p.gotos.clear()
+        time.sleep(0.6)
+        _pump(plain, fc_p, mission_p, 3)
+        self.assertTrue(fc_p.gotos)
+        self.assertAlmostEqual(fc_p.gotos[-1][3], 0.0, delta=1.0)
+
+    def test_a_target_above_is_climbed_during_the_lock(self):
+        wt, fc, mission = _airborne()
+        wt.set_auto_engage("1")
+        wt.set_lock_s(2.0)
+        wt.set_hit_mps(20)
+        fc.vels.clear()
+        self._clock(wt, fc, mission, 1.0, sight=(0, -144, 640, 480, 20, 20))
+        self.assertEqual(wt.state, "LOOK")
+        downs = [row[2] for row in fc.vels]
+        self.assertTrue(downs)
+        self.assertLess(sum(downs) / len(downs), -1.0)
+        half = downs[len(downs) // 2:]
+        self.assertTrue(half)
+        self.assertTrue(all(down < 0.0 for down in half))
+
     def test_auto_engage_hits_faster_when_the_box_is_centred(self):
         def run(err_x):
             wt, fc, mission = _airborne()
@@ -270,13 +313,15 @@ class WifiTargetTests(unittest.TestCase):
     def test_a_level_target_keeps_the_speed_ceiling(self):
         # In the 15° camera a same-height target sits about 15° below the
         # crosshair. That is inside the frame, so the ceiling stays up.
+        # Nose-down pitch is what forward accel costs, so the speed takes
+        # a few seconds to build.
         ny = math.tan(math.radians(15.0)) / math.tan(math.radians(48.8 / 2.0))
         ey = ny * (480 / 2.0)
         wt, fc, _mission = _airborne()
         wt.set_auto_engage("1")
         wt.set_lock_s(0.4)
         wt.set_hit_mps(20)
-        self._clock(wt, fc, _mission, 4.0, sight=(0.0, ey, 640, 480, 20, 20))
+        self._clock(wt, fc, _mission, 7.0, sight=(0.0, ey, 640, 480, 20, 20))
         self.assertEqual(wt.state, "ENGAGE")
         vn, ve, _vd, _yaw = fc.vels[-1]
         self.assertGreater(math.hypot(vn, ve), 12.0)
@@ -321,7 +366,12 @@ class CommandTests(unittest.TestCase):
     def test_dispatch(self):
         m = Mission(None)
         self.assertIn("no target", command(m, "go", "1"))
+        self.assertEqual(command(m, "target", "37.9,23.7,40,180"), "")
+        self.assertAlmostEqual(m.target._look_deg, 180.0)
+        m.target.set_target(37.9, 23.7, 41.0)
+        self.assertAlmostEqual(m.target._look_deg, 180.0)
         self.assertEqual(command(m, "target", "37.9,23.7,40"), "")
+        self.assertIsNone(m.target._look_deg)
         self.assertEqual(m.target.snapshot()["target"]["alt"], 40.0)
         self.assertEqual(command(m, "go", "1"), "")
         self.assertTrue(m.target._go_requested)

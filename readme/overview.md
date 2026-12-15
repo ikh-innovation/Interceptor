@@ -9,18 +9,18 @@ about 39° above it.
 
 All of this stays in GUIDED.
 
-1. **Search.** The planner sends a point, a line, or a circle. The drone holds
-   the point or follows the moving marker.
-2. **Look.** A bounding box yaws the nose onto the box, still in GUIDED, at
-   the same height. Auto-engage off slows to a stop at about 1 m/s² and holds.
-   Auto-engage on keeps the closing speed it already has and matches the
-   target's sideways speed, so the picture stays on the box.
-3. **Engage.** Auto-engage on, after the lock time (default 2 s), flies a
-   collision course: the target's velocity plus a closing speed along the
-   line of sight. Hit m/s is the chase ceiling (default 35, from 5 to 35).
-   The drone uses less of that ceiling when the box is near the edge of the
-   picture or the turn would be too hard. Roll builds the sideways lead.
-   Pitch stays small enough that the box remains in the picture.
+1. **Search.** The planner sends a point, a line, or a circle. A point holds
+   the heading aimed on the map. A line or a circle follows the marker, nose
+   along the track.
+2. **Look.** A bounding box yaws the nose onto the box and climbs or descends
+   to put it on the crosshair, still in GUIDED. Auto-engage off holds position
+   and yaws. Auto-engage on spends the lock time only on centering, including
+   a target above the camera.
+3. **Engage.** Auto-engage on, after the lock time (default 2 s), flies toward
+   the target and keeps the box on the crosshair. Hit m/s is the chase ceiling
+   (default 35, from 5 to 35). The drone uses less of that ceiling while the
+   box is well off the crosshair. The nose only pitches as far as the box can
+   stay in the frame.
 
 The box gone for 2 s returns to the search. The planner gone for 5 s hovers,
 and for 15 s returns home. The pilot takes over by moving the mode switch off

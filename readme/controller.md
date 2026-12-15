@@ -56,7 +56,7 @@ stays 4000.
 | Phase | What it writes | Why |
 | --- | --- | --- |
 | Look, Auto-engage off | `WPNAV_ACCEL` 100 (1 m/s²) | A harder stop pitches the nose up and the 15° camera loses the box. |
-| Look, Auto-engage on, and Engage | `WPNAV_SPEED` = the hit ceiling in cm/s (default 3500, which is 35 m/s), `WPNAV_ACCEL` 687, `WPNAV_SPEED_UP` and `WPNAV_SPEED_DN` = min(hit, 10) m/s in cm/s, `WPNAV_ACCEL_Z` 400 | The sideways lead starts during the lock, so the ceilings are already up. The command itself is slower while the box is near the edge of the picture or the turn is hard. Climb stays at 10 m/s. `ANGLE_MAX` stays 4000: that is lean, not top speed. |
+| Look, Auto-engage on, and Engage | `WPNAV_SPEED` = the hit ceiling in cm/s (default 3500, which is 35 m/s), `WPNAV_ACCEL` 687, `WPNAV_SPEED_UP` and `WPNAV_SPEED_DN` = min(hit, 10) m/s in cm/s, `WPNAV_ACCEL_Z` 400 | The ceilings go up at the start of the lock. During the lock the command only centers the box. The nose only pitches as far as the box can stay in the frame. Climb stays at 10 m/s. `ANGLE_MAX` stays 4000: that is lean, not top speed. |
 
 ## 3. Failsafes: the pilot decides these
 

@@ -31,6 +31,27 @@ class PathTests(unittest.TestCase):
         geom = gp.validate_geometry(dict(kind="point", lat=37.9, lon=23.7, alt=40, speed=8))
         self.assertEqual(gp.position_along(geom, 0), (37.9, 23.7))
         self.assertEqual(gp.position_along(geom, 12), (37.9, 23.7))
+        self.assertNotIn("heading", geom)
+
+    def test_a_point_can_carry_a_heading(self):
+        point = gp.validate_geometry(dict(kind="point", lat=37.9, lon=23.7,
+                                          alt=40, speed=8, heading=90.4))
+        self.assertAlmostEqual(point["heading"], 90.4)
+        other = gp.validate_geometry(dict(kind="point", lat=37.9, lon=23.7,
+                                          alt=40, speed=8, heading=180))
+        self.assertNotEqual(gp._shape_key(point), gp._shape_key(other))
+        line = gp.validate_geometry(dict(kind="line", points=[[37.9, 23.7], [37.91, 23.7]],
+                                         alt=30, speed=10, heading=90))
+        self.assertNotIn("heading", line)
+        link = gp.Link.__new__(gp.Link)
+        link._lock = threading.Lock()
+        link.auto_engage = False
+        link.lock_s = 2.0
+        link.hit_mps = 35.0
+        aimed = link._target_fields(37.9, 23.7, 40, point["heading"])
+        self.assertTrue(aimed["target"].endswith(",90.4"))
+        plain = link._target_fields(37.9, 23.7, 40, None)
+        self.assertEqual(plain["target"].count(","), 2)
 
     def test_line_ping_pongs(self):
         a = (37.9, 23.7)
@@ -345,6 +366,7 @@ class PlannerHttpTests(unittest.TestCase):
         self.assertIn('id="hit"', page)
         self.assertIn('id="plot"', page)
         self.assertIn("flight-days", page)
+        self.assertIn("from this point?", page)
         self.assertNotIn("drawer-gear", page)
         self.assertNotIn("Settings for", page)
         with urllib.request.urlopen(self.base + "/logo.svg", timeout=2) as logo:
@@ -438,6 +460,12 @@ class FlightPublishTests(unittest.TestCase):
             self.assertEqual([day["date"] for day in first["days"]], ["2026-12-14", "2026-12-01"])
             self.assertEqual([item["name"] for item in first["days"][0]["flights"]],
                              ["flight_1_2026-12-14.html"])
+            self.assertEqual(first["days"][0]["flights"][0]["time"], "09:00")
+            self.assertEqual([item["time"] for item in first["days"][1]["flights"]],
+                             ["10:00", "12:00"])
+            cleaned = gp.flight_catalog({"days": [{"date": "2026-12-14", "flights": [
+                {"n": 1, "name": "flight_1_2026-12-14.html", "time": "nope"}]}]})
+            self.assertNotIn("time", cleaned["days"][0]["flights"][0])
             self.assertEqual([item["name"] for item in first["days"][1]["flights"]],
                              ["flight_1_2026-12-01.html", "flight_2_2026-12-01.html"])
             page_path = os.path.join(out, "2026-12-14", "flight_1_2026-12-14.html")

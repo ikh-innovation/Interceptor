@@ -42,20 +42,20 @@ A pilot takes the aircraft back by moving the mode switch off GUIDED.
 
 The flight has three GUIDED phases:
 
-1. **Search.** The planner sends a point, a line, or a circle at 5 Hz. The
-   drone holds the point or follows the moving marker.
-2. **Look.** A bounding box yaws the nose onto the box, still at the same
-   height. Auto-engage off slows to a stop at about 1 m/s² and holds.
-   Auto-engage on keeps the closing speed it already has and matches the
-   target's sideways speed.
+1. **Search.** The planner sends a point, a line, or a circle at 5 Hz. A point
+   holds the heading aimed on the map. A line or a circle follows the marker,
+   nose along the track.
+2. **Look.** A bounding box yaws the nose onto the box and climbs or descends
+   to put it on the crosshair. Auto-engage off holds position and yaws.
+   Auto-engage on spends the lock time only on centering, including a target
+   above the camera.
 3. **Engage.** Auto-engage on, and the box held for the lock time (default
-   2 s): a collision course, the target's velocity plus a closing speed along
-   the line of sight, no faster than the hit-speed ceiling (default 35 m/s,
-   from 5 to 35).
-   It uses less when the box is near the edge of the picture or the turn would
-   be too hard. Roll builds the sideways lead. Pitch stays small enough that
-   the box remains in the picture. From the start of that look, the Jetson
-   raises the FC speed and acceleration ceilings and restores them afterwards.
+   2 s): fly toward the target and keep the box on the crosshair, no faster
+   than the hit-speed ceiling (default 35 m/s, from 5 to 35). It uses less of
+   that ceiling while the box is well off the crosshair. The nose only pitches
+   as far as the box can stay in the frame. From the start of that look, the
+   Jetson raises the FC speed and acceleration ceilings and restores them
+   afterwards.
 
 The box and its prediction gone for 2 s: back to the search. The planner gone
 for 5 s: hover. Gone for 15 s: RTL.
@@ -88,7 +88,7 @@ Logs: `~/wasp-logs/wasp-tracker.log` (console) and, while armed, a local
 | `tracker.py` | Camera capture, sky mask, YOLO/TensorRT, Kalman, template follower, recording. Mission keys go to `mission.command` |
 | `fc_control.py` | FC link (`ArduPilotAcro`, MSP, offline). 50 Hz TX loop. Local `control_*.csv` while armed |
 | `mission.py` | Phases PILOT / FOLLOWING. Commands `abort`, `fence`, `target`, `go`, `clear` |
-| `wifi_target.py` | GUIDED follower: search pattern, look, collision-course engage up to a speed ceiling |
+| `wifi_target.py` | GUIDED follower: search pattern, center the box, then chase up to a speed ceiling |
 | `ground_planner.py` | Laptop UI: subnet discovery, Leaflet draw tools, proxied camera, GO / ABORT |
 | `geofence.py` | Polygon: inside/outside and distance to the edge |
 | `follower.py` | Template (NCC) follower that bridges detection gaps |
@@ -102,11 +102,12 @@ Logs: `~/wasp-logs/wasp-tracker.log` (console) and, while armed, a local
 
 The laptop sends `target=lat,lon,alt` at about 5 Hz. GO arms in GUIDED (GPS
 fix and EKF position required), climbs to 10 m, and flies at the target
-altitude. A point holds. A line ping-pongs. A
-circle orbits. A camera box yaws the nose onto it, still in GUIDED at the
-same height. Auto-engage off holds there. Auto-engage on, off unless ticked,
-keeps the closing speed and then flies a collision course after the lock
-time, up to the hit-speed ceiling. The box gone for 2 s returns to the
+altitude. A point holds the heading aimed on the map. A line ping-pongs. A
+circle orbits. A camera box yaws the nose onto it and climbs or descends to
+center it, still in GUIDED. Auto-engage off holds there. Auto-engage on, off
+unless ticked, spends the lock centering and then chases, up to the hit-speed
+ceiling, pitching only as far as the box stays in the frame. The box gone for
+2 s returns to the
 pattern. No update for 5 s hovers; no update for 15 s returns home. The
 geofence margin (15 m) and the 120 m cap also return home. ABORT lands on
 the spot. The pilot takes over by leaving GUIDED with the mode switch.

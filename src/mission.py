@@ -102,13 +102,20 @@ def command(m, key, value, now=None):
     if key == "fence":
         return m.set_fence(value)
     if key == "target":
-        # target=lat,lon,alt
+        # target=lat,lon,alt[,heading]. A heading is only sent for a point.
+        # Three fields clear any heading left from an earlier point.
         try:
-            parts = value.split(",")
+            parts = [part.strip() for part in value.split(",")]
             lat, lon, alt = float(parts[0]), float(parts[1]), float(parts[2])
         except (IndexError, ValueError):
             return "target: lat,lon,alt"
         m.target.set_target(lat, lon, alt)
+        if len(parts) >= 4 and parts[3] != "":
+            why = m.target.set_look(parts[3])
+            if why:
+                return why
+        else:
+            m.target.set_look(None)
         return ""
     if key == "engage":
         return m.target.set_auto_engage(value)

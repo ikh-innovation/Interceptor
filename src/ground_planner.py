@@ -106,6 +106,16 @@ def _num(value, lo, hi, name):
     return x
 
 
+def _heading(raw):
+    """Compass degrees for a point, or None when the drawing has no heading."""
+    if not isinstance(raw, dict) or "heading" not in raw:
+        return None
+    value = raw.get("heading")
+    if value is None or value == "":
+        return None
+    return _num(value, -3600.0, 3600.0, "heading") % 360.0
+
+
 def validate_geometry(raw):
     if not isinstance(raw, dict):
         raise ValueError("geometry")
@@ -113,9 +123,13 @@ def validate_geometry(raw):
     alt = _num(raw.get("alt", 40), 0.0, 500.0, "altitude")
     speed = _num(raw.get("speed", 8), 0.5, 30.0, "speed")
     if kind == "point":
-        return dict(kind="point", alt=alt, speed=speed,
-                    lat=_num(raw.get("lat"), -90, 90, "latitude"),
-                    lon=_num(raw.get("lon"), -180, 180, "longitude"))
+        point = dict(kind="point", alt=alt, speed=speed,
+                     lat=_num(raw.get("lat"), -90, 90, "latitude"),
+                     lon=_num(raw.get("lon"), -180, 180, "longitude"))
+        heading = _heading(raw)
+        if heading is not None:
+            point["heading"] = heading
+        return point
     if kind == "circle":
         return dict(kind="circle", alt=alt, speed=speed,
                     lat=_num(raw.get("lat"), -90, 90, "latitude"),
@@ -141,7 +155,10 @@ def validate_geometry(raw):
 def _shape_key(geom):
     kind = geom["kind"]
     if kind == "point":
-        return (kind, round(geom["lat"], 7), round(geom["lon"], 7))
+        key = (kind, round(geom["lat"], 7), round(geom["lon"], 7))
+        if geom.get("heading") is not None:
+            key = key + (round(float(geom["heading"]), 1),)
+        return key
     if kind == "circle":
         return (kind, round(geom["lat"], 7), round(geom["lon"], 7),
                 round(geom["radius"], 1))
@@ -348,7 +365,11 @@ def flight_catalog(data):
                 number = int(item.get("n"))
             except (TypeError, ValueError):
                 number = len(flights) + 1
-            flights.append({"n": number, "name": name})
+            row = {"n": number, "name": name}
+            clock = str(item.get("time") or "")
+            if re.fullmatch(r"\d{2}:\d{2}", clock):
+                row["time"] = clock
+            flights.append(row)
         flights.sort(key=lambda item: item["n"])
         if flights:
             days.append({"date": date, "flights": flights})
@@ -724,11 +745,14 @@ class Link:
             self.hit_mps = hit
         return dict(auto=auto, lock_s=lock_s, hit=hit)
 
-    def _target_fields(self, lat, lon, alt):
+    def _target_fields(self, lat, lon, alt, heading=None):
         with self._lock:
             auto, lock_s, hit = self.auto_engage, self.lock_s, self.hit_mps
+        target = "%.7f,%.7f,%.1f" % (lat, lon, float(alt))
+        if heading is not None:
+            target += ",%.1f" % (float(heading) % 360.0)
         return dict(
-            target="%.7f,%.7f,%.1f" % (lat, lon, float(alt)),
+            target=target,
             engage="1" if auto else "0",
             lock_s="%.2f" % lock_s,
             hit="%.1f" % hit)
@@ -853,7 +877,8 @@ class Link:
         if geom is None:
             return {"ok": False, "error": "draw a search area first"}
         lat, lon = position_along(geom, elapsed)
-        sent = self.send_cmd(**self._target_fields(lat, lon, geom["alt"]))
+        sent = self.send_cmd(**self._target_fields(
+            lat, lon, geom["alt"], geom.get("heading")))
         if not sent.get("ok"):
             return sent
         return self.send_cmd(go="1")
@@ -929,7 +954,8 @@ class Link:
                 self._pull(host, port)
                 self._push_fence(host)
                 if geom is not None:
-                    self.send_cmd(**self._target_fields(lat, lon, alt))
+                    self.send_cmd(**self._target_fields(
+                        lat, lon, alt, geom.get("heading")))
             time.sleep(max(0.0, SEND_PERIOD - (time.monotonic() - t0)))
 
     def _pull(self, host, port):
@@ -1230,11 +1256,19 @@ header { display:flex; align-items:center; gap:14px; padding:8px 16px;
 .drone-block button.pick b { display:block; color:var(--navy); font-weight:650; }
 .drone-block button.pick span { display:block; color:var(--muted); font-size:12px; }
 .flight-days { display:flex; flex-direction:column; gap:8px; }
-.flight-day-name { font-size:12px; font-weight:700; color:var(--navy); }
-.flight-file { display:block; width:100%; text-align:left; border:0; background:transparent;
-  padding:2px 0 2px 12px; cursor:pointer; font:12px/1.35 ui-sans-serif, system-ui, sans-serif;
-  color:var(--text); }
-.flight-file:hover { color:var(--navy); text-decoration:underline; }
+.flight-day { border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#fff; }
+.flight-day-name { width:100%; text-align:left; border:0; background:#f7f8fb; color:var(--navy);
+  font:inherit; font-weight:700; font-size:13px; padding:8px 10px; cursor:pointer; }
+.flight-day-name span { float:right; color:var(--muted); font-weight:650; font-size:12px; }
+.flight-list { display:flex; flex-direction:column; }
+.flight-list[hidden] { display:none !important; }
+.flight-file { display:flex; flex-direction:column; align-items:flex-start; gap:1px;
+  width:100%; text-align:left; border:0; border-top:1px solid var(--line); background:#fff;
+  padding:8px 10px; cursor:pointer; font:inherit; color:var(--text); }
+.flight-file b { font-weight:650; color:var(--navy); font-size:13px; }
+.flight-file small { color:var(--muted); font-size:11px; }
+.flight-file.on { background:#f4f5fb; }
+.flight-file:hover { background:#f7f8fb; }
 .flight-empty { margin:0; color:var(--muted); font-size:12px; }
 #drawer-empty { margin:0; color:var(--muted); font-size:13px; }
 #plot { position:absolute; inset:0; z-index:800; background:var(--bg);
@@ -1273,7 +1307,7 @@ main { flex:1; display:flex; min-height:0; position:relative; }
   background:var(--navy); color:#fff; padding:7px 14px; border-radius:999px; display:none;
   font-size:13px; max-width:90%; text-align:center; }
 #ask { position:absolute; z-index:700; left:50%; bottom:22px; transform:translateX(-50%);
-  width:260px; background:#fff; border:1px solid var(--line); border-radius:14px;
+  width:min(320px, calc(100% - 24px)); background:#fff; border:1px solid var(--line); border-radius:14px;
   box-shadow:0 16px 40px #0003; padding:16px; text-align:center; display:none; }
 #ask.show { display:block; }
 #ask p { margin:0 0 12px; font-weight:700; color:var(--navy); }
@@ -1409,7 +1443,7 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
           <input id="hit" type="number" value="35" min="5" max="35" step="1">
         </label>
       </div>
-      <p class="fine">Off: look at the box and hold. On: it keeps its closing speed, matches the target's sideways speed, then after the lock time flies a collision course. Hit speed is the chase ceiling, from 5 to 35 m/s. The drone uses less when the box is near the edge of the picture or the turn is hard.</p>
+      <p class="fine">Off: look at the box and hold. On: the lock time is spent centering the box, including a target above the camera, then it chases and holds the box on the crosshair. The nose only pitches as far as the box can stay in the frame. Hit speed is the chase ceiling, from 5 to 35 m/s.</p>
     </section>
     <div id="armed">Armed</div>
     <div class="actions">
@@ -1443,7 +1477,7 @@ var pathLayer = L.layerGroup().addTo(map);
 var fenceGroup = L.layerGroup().addTo(map);
 var draftLayer = L.layerGroup().addTo(map);
 var tool = null, draft = [], circleAt = null, circleR = null, localFence = null, centered = false, camOn = false;
-var geom = null, listKey = "", flightTick = 0;
+var geom = null, listKey = "", flightTick = 0, pointHeading = 0, flightOpen = {};
 
 function alt() { return Number(document.getElementById("alt").value || 40); }
 function speed() { return Number(document.getElementById("speed").value || 8); }
@@ -1494,12 +1528,43 @@ function showAsk(text) {
   document.getElementById("ask-text").textContent = text;
   document.getElementById("ask").classList.add("show");
 }
+function padHeading(deg) {
+  var n = Math.round(((deg % 360) + 360) % 360);
+  var s = String(n);
+  while (s.length < 3) s = "0" + s;
+  return s;
+}
+function lookAsk(deg) {
+  return "Look " + padHeading(deg) + "° from this point?";
+}
+function headingOf(from, to) {
+  if (dist(from, to) < 8) return null;
+  var lat0 = from.lat * Math.PI / 180;
+  var north = (to.lat - from.lat) * Math.PI / 180 * 6371000;
+  var east = (to.lng - from.lng) * Math.PI / 180 * 6371000 * Math.cos(lat0);
+  return (Math.atan2(east, north) * 180 / Math.PI + 360) % 360;
+}
+function arrowLatLng(from, headingDeg, metres) {
+  var br = headingDeg * Math.PI / 180;
+  var lat = from.lat;
+  var dlat = metres * Math.cos(br) / 111320;
+  var dlon = metres * Math.sin(br) / (111320 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+  return L.latLng(lat + dlat, from.lng + dlon);
+}
+function addArrow(layer, from, headingDeg) {
+  var tip = arrowLatLng(from, headingDeg, 60);
+  var back = arrowLatLng(from, headingDeg, 46);
+  var left = arrowLatLng(back, headingDeg - 90, 6);
+  var right = arrowLatLng(back, headingDeg + 90, 6);
+  layer.addLayer(L.polyline([from, tip], {color:"#070835", weight:3}));
+  layer.addLayer(L.polygon([tip, left, right], {color:"#070835", weight:1, fillColor:"#070835", fillOpacity:1}));
+}
 function dropDraft() {
-  draft = []; circleAt = null; circleR = null;
+  draft = []; circleAt = null; circleR = null; pointHeading = 0;
   paintDraft(); hideAsk(); hint("");
 }
 function maybeAsk() {
-  if (tool === "point" && draft.length === 1) showAsk("Search this point?");
+  if (tool === "point" && draft.length === 1) showAsk(lookAsk(pointHeading));
   else if (tool === "line" && draft.length >= 2) showAsk("Use this search path?");
   else if (tool === "circle" && circleAt && circleR) showAsk("Use this search area?");
   else if (tool === "fence" && draft.length >= 3) showAsk("Close this fence?");
@@ -1513,6 +1578,7 @@ function paintDraft() {
     draftLayer.addLayer(L.polyline(draft, {color: tool === "fence" ? "#47012D" : "#e0a106", weight:3, dashArray:"6 6"}));
   }
   draft.forEach(function(p){ draftLayer.addLayer(L.circleMarker(p, {radius:4, color:"#fff", fillColor:"#fff", fillOpacity:1})); });
+  if (tool === "point" && draft.length === 1) addArrow(draftLayer, draft[0], pointHeading);
   if (circleAt) draftLayer.addLayer(L.circleMarker(circleAt, {radius:5, color:"#e0a106", fillColor:"#e0a106", fillOpacity:0.9}));
   if (circleAt && circleR) {
     draftLayer.addLayer(L.circle(circleAt, {radius:circleR, color:"#e0a106", weight:2, fillOpacity:0.06}));
@@ -1542,7 +1608,7 @@ function acceptShape(j) {
 document.getElementById("ask-yes").addEventListener("click", function(){
   var pts = draft.map(function(p){ return [p.lat, p.lng]; });
   if (tool === "point" && draft.length === 1) {
-    post("/api/geometry", {kind:"point", lat:pts[0][0], lon:pts[0][1], alt:alt(), speed:speed()}).then(acceptShape);
+    post("/api/geometry", {kind:"point", lat:pts[0][0], lon:pts[0][1], alt:alt(), speed:speed(), heading: pointHeading}).then(acceptShape);
   } else if (tool === "line" && draft.length >= 2) {
     post("/api/geometry", {kind:"line", points:pts, alt:alt(), speed:speed()}).then(acceptShape);
   } else if (tool === "circle" && circleAt && circleR) {
@@ -1581,8 +1647,12 @@ document.getElementById("cache").addEventListener("click", function(){
 map.on("click", function(e){
   if (!tool) return;
   if (tool === "point") {
+    if (draft.length === 1) return;
     draft = [e.latlng];
-    paintDraft(); maybeAsk();
+    pointHeading = 0;
+    paintDraft();
+    showAsk(lookAsk(pointHeading));
+    hint("Move the cursor to aim the nose.");
     return;
   }
   if (tool === "circle") {
@@ -1596,6 +1666,16 @@ map.on("click", function(e){
     return;
   }
   draft.push(e.latlng); paintDraft(); maybeAsk();
+});
+map.on("mousemove", function(e){
+  if (tool !== "point" || draft.length !== 1) return;
+  var next = headingOf(draft[0], e.latlng);
+  if (next == null) return;
+  pointHeading = next;
+  paintDraft();
+  if (document.getElementById("ask").classList.contains("show")) {
+    document.getElementById("ask-text").textContent = lookAsk(pointHeading);
+  }
 });
 ["alt", "speed"].forEach(function(id){
   document.getElementById(id).addEventListener("change", pushNumbers);
@@ -1698,6 +1778,16 @@ function loadFlights(block, row) {
     paintFlightDays(days, row, data);
   }).catch(function(){});
 }
+function dayTitle(date) {
+  var parts = String(date || "").split("-");
+  var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  if (parts.length !== 3) return String(date || "");
+  var month = months[Number(parts[1]) - 1] || parts[1];
+  return String(Number(parts[2])) + " " + month + " " + parts[0];
+}
+function flightWhen(flight) {
+  return (flight.time && /^\d{2}:\d{2}$/.test(flight.time)) ? flight.time : flight.name;
+}
 function paintFlightDays(box, row, data) {
   box.innerHTML = "";
   var days = (data && data.days) || [];
@@ -1708,36 +1798,71 @@ function paintFlightDays(box, row, data) {
     box.appendChild(note);
     return;
   }
-  days.forEach(function(day){
+  var openId = document.getElementById("plot").getAttribute("data-flight") || "";
+  days.forEach(function(day, index){
+    var key = row.ip + "|" + day.date;
+    if (!(key in flightOpen)) flightOpen[key] = index === 0;
     var dir = document.createElement("div");
     dir.className = "flight-day";
-    var title = document.createElement("div");
+    var title = document.createElement("button");
+    title.type = "button";
     title.className = "flight-day-name";
-    title.textContent = day.date + "/";
-    dir.appendChild(title);
+    title.appendChild(document.createTextNode(dayTitle(day.date)));
+    var count = document.createElement("span");
+    count.textContent = String((day.flights || []).length);
+    title.appendChild(count);
+    var list = document.createElement("div");
+    list.className = "flight-list";
+    list.hidden = !flightOpen[key];
+    title.addEventListener("click", function(){
+      flightOpen[key] = !flightOpen[key];
+      list.hidden = !flightOpen[key];
+    });
     (day.flights || []).forEach(function(flight){
       var button = document.createElement("button");
       button.type = "button";
       button.className = "flight-file";
-      button.textContent = flight.name;
-      button.addEventListener("click", function(){ openPlot(row, day.date, flight.name); });
-      dir.appendChild(button);
+      button.title = flight.name;
+      button.setAttribute("data-flight", day.date + "/" + flight.name);
+      var strong = document.createElement("b");
+      strong.textContent = "Flight " + flight.n;
+      var small = document.createElement("small");
+      small.textContent = flightWhen(flight);
+      button.appendChild(strong);
+      button.appendChild(small);
+      if (openId === day.date + "/" + flight.name) button.classList.add("on");
+      button.addEventListener("click", function(){
+        openPlot(row, day.date, flight.name, "Flight " + flight.n);
+      });
+      list.appendChild(button);
     });
+    dir.appendChild(title);
+    dir.appendChild(list);
     box.appendChild(dir);
   });
 }
-function openPlot(row, day, name) {
+function openPlot(row, day, name, label) {
   var frame = document.getElementById("plot-frame");
-  document.getElementById("plot-name").textContent = day + "/" + name;
+  var plot = document.getElementById("plot");
+  plot.setAttribute("data-flight", day + "/" + name);
+  document.getElementById("plot-name").textContent = (label || name) + " · " + dayTitle(day);
   frame.src = "/api/flight/" + encodeURIComponent(day) + "/" + encodeURIComponent(name)
     + "?ip=" + encodeURIComponent(row.ip) + "&port=" + encodeURIComponent(row.port || 8080);
-  document.getElementById("plot").hidden = false;
+  plot.hidden = false;
+  document.querySelectorAll(".flight-file").forEach(function(button){
+    button.classList.toggle("on", button.getAttribute("data-flight") === day + "/" + name);
+  });
   closeDrawer();
 }
 function closePlot() {
-  document.getElementById("plot").hidden = true;
+  var plot = document.getElementById("plot");
+  plot.hidden = true;
+  plot.removeAttribute("data-flight");
   document.getElementById("plot-frame").src = "about:blank";
   document.getElementById("plot-name").textContent = "";
+  document.querySelectorAll(".flight-file.on").forEach(function(button){
+    button.classList.remove("on");
+  });
 }
 document.getElementById("go").addEventListener("click", function(){ post("/api/go").then(showErr); });
 document.getElementById("rtl").addEventListener("click", function(){ post("/api/rtl").then(showErr); });
@@ -1760,7 +1885,9 @@ function drawGeometry(g) {
   pathLayer.clearLayers();
   if (!g) return;
   if (g.kind === "point") {
-    pathLayer.addLayer(L.circleMarker([g.lat, g.lon], {radius:5, color:"#e0a106", fillColor:"#e0a106", fillOpacity:0.9}));
+    var at = L.latLng(g.lat, g.lon);
+    pathLayer.addLayer(L.circleMarker(at, {radius:5, color:"#e0a106", fillColor:"#e0a106", fillOpacity:0.9}));
+    if (g.heading != null && isFinite(Number(g.heading))) addArrow(pathLayer, at, Number(g.heading));
   } else if (g.kind === "line") {
     pathLayer.addLayer(L.polyline(g.points, {color:"#e0a106", weight:3}));
   } else if (g.kind === "circle") {

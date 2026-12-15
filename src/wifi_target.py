@@ -48,13 +48,11 @@ HIT_MPS_DEFAULT = 35.0
 # 35 m/s is the chase cap. Hover throttle is 0.15, so the thrust is there.
 HIT_MPS_MIN, HIT_MPS_MAX = 5.0, 35.0
 LOCK_S_MIN, LOCK_S_MAX = 0.5, 10.0
-PN_N          = 4.0      # proportional-navigation gain
 BANK_MAX_DEG  = 35.0     # turn limit inside ANGLE_MAX (40°)
-YAW_SLEW_DPS  = 90.0
-VERT_ACCEL    = 4.0      # m/s² the engage climb is allowed to change
+VERT_ACCEL    = 4.0      # m/s² written to WPNAV_ACCEL_Z during a chase
+# The chase no longer estimates range from the box. The desk plant still
+# draws a 0.30 m target, so this width stays.
 TARGET_WIDTH_M = 0.30
-TERMINAL_RANGE_M = 2.5
-TERMINAL_FILL = 0.35
 PRE_ARM_TIMEOUT = 8.0
 ARM_TIMEOUT     = 5.0
 TAKEOFF_TIMEOUT = 30.0
@@ -63,21 +61,6 @@ MODE_TIMEOUT    = 4.0
 
 def _clamp(v, lo, hi):
     return lo if v < lo else (hi if v > hi else v)
-
-
-def _edge_factor(margin):
-    """Full speed while the box has frame margin, then down to a floor at the edge.
-
-    margin is 1 on the crosshair and 0 on the frame edge. The 15° mount puts a
-    level target below the crosshair, still with margin, so that offset stays
-    at the ceiling. Only a box near the edge gives speed back.
-    """
-    knee = 0.30
-    if margin >= knee:
-        return 1.0
-    if margin <= 0.0:
-        return 0.15
-    return 0.15 + 0.85 * (margin / knee)
 
 
 def _dist(a, b):
@@ -122,10 +105,13 @@ class WifiTarget:
         self._lock_s = LOCK_S_DEFAULT
         self._hit_mps = HIT_MPS_DEFAULT
         self._lock_since = None
+        self._look_deg = None        # compass heading for a point search
         self._yaw_cmd = None
         self._vis_t = 0.0
-        self._los_prev = None
-        self._los_rate = 0.0
+        self._az_f = self._el_f = None
+        self._az_prev = self._el_prev = None
+        self._chase_since = None
+        self._a_cmd = 0.0            # forward accel, slewed so the pitch can be followed
         self._vn = self._ve = self._vd = 0.0
         self._speed_cmd = 0.0
         self._params_saved = None    # FC values to restore after an engage
@@ -138,10 +124,30 @@ class WifiTarget:
             self._target = (float(lat), float(lon), float(alt))
             self._target_t = perf_counter()
 
+    def set_look(self, value):
+        """Compass heading for a point search. None clears it.
+
+        A missing heading is not a clear: the planner resends the position
+        on its own, and that call must leave a heading set earlier in place.
+        """
+        with self._lock:
+            if value is None or str(value).strip() == "":
+                self._look_deg = None
+                return ""
+            try:
+                num = float(value)
+            except (TypeError, ValueError):
+                return "heading: degrees"
+            if not math.isfinite(num):
+                return "heading: degrees"
+            self._look_deg = num % 360.0
+            return ""
+
     def clear_target(self):
         with self._lock:
             self._target = None
             self._target_t = 0.0
+            self._look_deg = None
 
     def set_sight(self, err_x, err_y, fw, fh, bbox_w, bbox_h, t=None):
         """A bounding box, or the tracker's prediction of one.
@@ -462,15 +468,18 @@ class WifiTarget:
 
             d = _dist(pos, (tgt[0], tgt[1]))
 
+            yaw = self._search_yaw(pos, tgt)
             if d < APPROACH_TOL and abs(h - tgt_alt) < 2.0:
-                # At the target — hold position, point nose at target
+                # At the target — hold position. A point keeps the heading
+                # set on the map. A line or a circle has no heading, so the
+                # nose stays on the travel bearing.
                 if self.now - sent >= RESEND_S:
                     sent = self.now
-                    yaw = _bearing(pos, (tgt[0], tgt[1]))
                     b.guided_goto(tgt[0], tgt[1], tgt_alt, yaw_deg=yaw)
                 self.state = "FOLLOWING"
             else:
-                # Approach: velocity toward the target
+                # Approach: velocity toward the target. The nose does not
+                # swing onto the path when a look heading is set.
                 if self.now - sent >= 0.2:  # 5 Hz
                     sent = self.now
                     speed = min(MAX_SPEED, max(1.0, d * 0.5))  # slow down near the target
@@ -479,7 +488,6 @@ class WifiTarget:
                     ve = speed * math.sin(brg)
                     dh = tgt_alt - h
                     vd = -min(CLIMB_SPEED, max(-CLIMB_SPEED, dh * 0.5))
-                    yaw = math.degrees(brg) % 360
                     b.guided_velocity(vn, ve, vd, yaw_deg=yaw)
                 self.state = "FOLLOWING"
 
@@ -499,13 +507,15 @@ class WifiTarget:
         if self._lock_since is None:
             self._lock_since = self.now
             self._yaw_cmd = None
-            self._los_prev = None
-            self._los_rate = 0.0
+            self._az_f = self._el_f = None
+            self._az_prev = self._el_prev = None
+            self._chase_since = None
+            self._a_cmd = 0.0
             self._rel = None
             self._tgt = None
             self._rng = None
-            # The search may already be fast. A command of zero here is a hard
-            # brake, and the nose-up pitch throws a level target out of the frame.
+            # Start from the speed the aircraft already has. Unknown vn/ve is
+            # left alone: the last command is not the aircraft's speed.
             self._seed_velocity()
         if self.state == "ENGAGE" and not self._auto:
             self._restore_params()
@@ -529,7 +539,7 @@ class WifiTarget:
             dt = min(0.5, max(0.0, self.now - self._vis_t))
         self._vis_t = self.now
         if self.state == "ENGAGE":
-            self._command_engage(dt)
+            self._command_center(dt, chase=True)
         else:
             self._command_look(dt)
 
@@ -555,30 +565,60 @@ class WifiTarget:
         yaw = 0.0 if heading is None else math.radians(float(heading))
         return dict(yaw=yaw, pitch=0.0, roll=0.0)
 
-    def _slew_yaw(self, yaw_rad, az, dt):
+    def _search_yaw(self, pos, tgt):
+        """Heading while searching. A set look wins over the travel bearing."""
+        with self._lock:
+            look = self._look_deg
+        if look is not None:
+            return look % 360.0
+        return _bearing(pos, (tgt[0], tgt[1]))
+
+    def _yaw_toward(self, yaw_rad, az, dt):
+        """Turn onto the box. Small errors move slowly, so the nose does not hunt."""
         desired = math.degrees(yaw_rad + az) % 360.0
         if self._yaw_cmd is None:
             self._yaw_cmd = math.degrees(yaw_rad) % 360.0
         err = (desired - self._yaw_cmd + 540.0) % 360.0 - 180.0
-        step = _clamp(err, -YAW_SLEW_DPS * dt, YAW_SLEW_DPS * dt)
-        self._yaw_cmd = (self._yaw_cmd + step) % 360.0
+        rate = _clamp(err / 0.40, -80.0, 80.0)
+        quiet = math.radians(1.5)
+        if abs(az) < quiet:
+            rate *= abs(az) / quiet
+        self._yaw_cmd = (self._yaw_cmd + rate * dt) % 360.0
         return self._yaw_cmd
 
+    def _shape_error(self, slot, measured, dt):
+        """Low-passed angle error. Damping cannot flip the sign of the error."""
+        filt = getattr(self, slot)
+        prev = getattr(self, slot.replace("_f", "_prev"))
+        if filt is None or dt <= 0.0:
+            filt = measured
+            rate = 0.0
+        else:
+            filt = filt + (dt / (0.09 + dt)) * (measured - filt)
+            rate = (filt - prev) / dt
+        # The rate term can cancel the error, so the command is already zero
+        # when the box arrives on the crosshair. It cannot flip the sign.
+        damp = _clamp(0.45 * rate, -abs(filt), abs(filt))
+        setattr(self, slot, filt)
+        setattr(self, slot.replace("_f", "_prev"), filt)
+        cmd = filt + damp
+        band = math.radians(2.0)
+        if abs(cmd) < band:
+            cmd *= abs(cmd) / band
+        return cmd
+
     def _command_look(self, dt):
-        """Yaw onto the box. Auto-engage off also stops. On, match the target."""
+        """Yaw onto the box. Auto-engage off holds. On, the lock only centers."""
         b = self.b
         pos, h = b.position(), self._rel_alt()
         sight = self._sight_now()
         if not pos or h is None or sight is None:
             return
         if self._auto:
-            # Don't stop. Match the target's sideways speed so the bearing
-            # freezes, keep whatever closing speed is already on the line of
-            # sight, and build the rest of the lead with roll. Pitch stays small.
-            self._command_collision(dt, v_close_max=None, gentle=True)
+            self._command_center(dt, chase=False)
             return
         az, _el, _bw, _fw = self._angles(sight)
-        yaw = self._slew_yaw(self._att()["yaw"], az, dt)
+        yaw = self._yaw_toward(self._att()["yaw"], az, dt)
         self._speed_cmd = 0.0
         if self.now - getattr(self, "_look_sent", -1e9) >= 0.1:
             self._look_sent = self.now
@@ -601,172 +641,106 @@ class WifiTarget:
             seen = self._sight_t
         return seen > 0.0 and (self.now - seen) <= max(0.12, dt * 1.5)
 
-    def _observe(self, dt, fresh):
-        """Relative target position and a smoothed estimate of its velocity."""
+    def _command_center(self, dt, chase):
+        """Put the box on the crosshair. After the lock, close along the nose.
+
+        Yaw removes azimuth. Climb and descent remove elevation. Forward
+        acceleration is the nose-down pitch, and that pitch lifts the box in
+        the frame, so the accel stays inside the lens and changes slowly
+        enough for the climb to follow. Lateral velocity is not commanded
+        from azimuth. That roll fights the yaw.
+        """
+        b = self.b
         sight = self._sight_now()
         if sight is None:
-            return False
-        if not fresh:
-            own = self._own_vel()
-            if own is None:
-                own = (self._vn, self._ve, self._vd)
-            if self._rel is None or self._tgt is None:
-                return False
-            self._rel = tuple(
-                self._rel[i] + (self._tgt[i] - own[i]) * dt for i in range(3))
-            return True
-        az, el_cam, bw, fw = self._angles(sight)
-        att = self._att()
-        yaw, pitch = att["yaw"], att.get("pitch") or 0.0
-        el = _clamp(el_cam + pitch + math.radians(CAM_TILT_DEG),
-                    math.radians(-50.0), math.radians(50.0))
-        los = yaw + az
-        rng = None
-        if bw > 1.0 and fw:
-            f_px = (fw / 2.0) / math.tan(math.radians(H_FOV_DEG) / 2.0)
-            rng = f_px * TARGET_WIDTH_M / bw
-        if rng is None:
-            rng = self._rng if self._rng else 40.0
-        if self._rng is None:
-            self._rng = rng
-        else:
-            blend = dt / (0.20 + dt)
-            self._rng += blend * (rng - self._rng)
-        rel = (self._rng * math.cos(el) * math.cos(los),
-               self._rng * math.cos(el) * math.sin(los),
-               -self._rng * math.sin(el))
-        own = self._own_vel()
-        if self._rel is not None and dt > 1e-3 and own is not None:
-            tgt = tuple((rel[i] - self._rel[i]) / dt + own[i] for i in range(3))
-            tgt = tuple(_clamp(v, -40.0, 40.0) for v in tgt)
-            blend = dt / (0.25 + dt)
-            if self._tgt is None:
-                self._tgt = tgt
-            else:
-                self._tgt = tuple(
-                    self._tgt[i] + blend * (tgt[i] - self._tgt[i]) for i in range(3))
-        elif self._tgt is None:
-            self._tgt = (0.0, 0.0, 0.0)
-        self._rel = rel
-        return True
-
-    def _angles_from_rel(self):
-        n, e, d = self._rel
-        rh = math.hypot(n, e)
-        slant = math.hypot(rh, d)
-        if slant < 0.05:
-            return 0.0, 0.0, 0.0, 0.0, slant
-        los = math.atan2(e, n)
-        el = math.atan2(-d, rh)
-        att = self._att()
-        yaw, pitch = att["yaw"], att.get("pitch") or 0.0
-        az = (los - yaw + math.pi) % (2.0 * math.pi) - math.pi
-        el_cam = el - pitch - math.radians(CAM_TILT_DEG)
-        return az, el_cam, el, los, slant
-
-    def _command_collision(self, dt, v_close_max, gentle):
-        """Fly a collision course. The nose yaws onto the box; roll builds the lead."""
-        b = self.b
-        fresh = self._sight_fresh(dt)
-        if not self._observe(dt, fresh):
             return
-        if fresh:
-            sight = self._sight_now()
-            az, el_cam, _bw, _fw = self._angles(sight)
-            att = self._att()
-            el = _clamp(el_cam + (att.get("pitch") or 0.0) + math.radians(CAM_TILT_DEG),
-                        math.radians(-50.0), math.radians(50.0))
-            los = att["yaw"] + az
-        else:
-            az, el_cam, el, los, _slant = self._angles_from_rel()
-        if self._los_prev is None:
-            rate = 0.0
-            self._los_prev = los
-        else:
-            delta = (los - self._los_prev + math.pi) % (2.0 * math.pi) - math.pi
-            rate = delta / dt if dt > 1e-3 else 0.0
-            self._los_prev += delta
-        blend = dt / (0.12 + dt)
-        self._los_rate += blend * (rate - self._los_rate)
-
-        with self._lock:
-            v_max = self._hit_mps
-        half_h = math.radians(H_FOV_DEG) / 2.0
-        half_v = math.radians(V_FOV_DEG) / 2.0
-        margin_h = max(0.0, 1.0 - abs(az) / half_h) if half_h else 1.0
-        margin_v = max(0.0, 1.0 - abs(el_cam) / half_v) if half_v else 1.0
-        edge = min(_edge_factor(margin_h), _edge_factor(margin_v))
-        a_bank = 9.80665 * math.tan(math.radians(BANK_MAX_DEG))
-        omega = abs(self._los_rate)
-        v_turn = (a_bank / (PN_N * omega)) if omega > 1e-3 else v_max
-        v_along = self._vn * math.cos(los) + self._ve * math.sin(los)
-        if v_close_max is None:
-            # Keep the closing speed. Stopping to match a static target
-            # pitches the nose up and the fixed camera loses the box.
-            v_close_max = max(0.0, v_along)
-        s = min(v_close_max, v_max * edge, v_turn)
-        rng = self._rng if self._rng is not None else 40.0
-        # Inside a few metres, with the box still on the nose, stop steering.
-        # A last-second brake pitches the camera off the target.
-        if (not gentle and rng < 6.0 and abs(az) < math.radians(12.0)
-                and fresh and v_along > 3.0):
-            self._speed_cmd = math.hypot(self._vn, self._ve)
-            b.guided_velocity(self._vn, self._ve, self._vd,
-                              yaw_deg=self._slew_yaw(self._att()["yaw"], az, dt))
-            return
-        tgt = self._tgt or (0.0, 0.0, 0.0)
-        slant = math.hypot(self._rel[0], self._rel[1], self._rel[2]) if self._rel else rng
-        if slant < 0.5:
-            slant = 0.5
-        u = (self._rel[0] / slant, self._rel[1] / slant, self._rel[2] / slant)
-        vn_d = tgt[0] + s * u[0]
-        ve_d = tgt[1] + s * u[1]
-        vd_d = tgt[2] + s * u[2]
-        sp = math.hypot(vn_d, ve_d)
-        if sp > v_max > 1e-3:
-            scale = v_max / sp
-            vn_d *= scale
-            ve_d *= scale
-        vd_lim = min(10.0, v_max)
-        vd_d = _clamp(vd_d, -vd_lim, vd_lim)
-        self._slew_velocity(vn_d, ve_d, vd_d, dt, az, el_cam, gentle)
-        self._speed_cmd = math.hypot(self._vn, self._ve)
-        b.guided_velocity(self._vn, self._ve, self._vd,
-                          yaw_deg=self._slew_yaw(self._att()["yaw"], az, dt))
-
-    def _slew_velocity(self, vn_d, ve_d, vd_d, dt, az, el_cam, gentle):
-        """Move the command toward the desired velocity, inside the camera's tilt budget."""
+        dt = max(dt, 1e-3)
+        az, el_cam, _bw, _fw = self._angles(sight)
         att = self._att()
         yaw = att["yaw"]
-        fwd_n, fwd_e = math.cos(yaw), math.sin(yaw)
-        right_n, right_e = -math.sin(yaw), math.cos(yaw)
-        dvn, dve = vn_d - self._vn, ve_d - self._ve
-        d_fwd = dvn * fwd_n + dve * fwd_e
-        d_right = dvn * right_n + dve * right_e
-        half_v = math.radians(V_FOV_DEG) / 2.0
-        pad = math.radians(8.0)
-        bank = math.radians(BANK_MAX_DEG)
-        room_up = max(0.0, half_v - el_cam - pad)
-        room_dn = max(0.0, half_v + el_cam - pad)
-        a_fwd = 9.80665 * math.tan(min(room_up, bank))
-        a_brake = 9.80665 * math.tan(min(room_dn, bank))
-        if gentle:
-            a_fwd = min(a_fwd, 1.5)
-            a_brake = min(a_brake, 1.5)
-        d_fwd = _clamp(d_fwd, -a_brake * dt, a_fwd * dt)
-        a_lat = 9.80665 * math.tan(min(math.radians(30.0), bank))
-        if abs(az) > math.radians(10.0):
-            a_lat = min(a_lat, a_fwd, a_brake, 2.0)
-        d_right = _clamp(d_right, -a_lat * dt, a_lat * dt)
-        self._vn += d_fwd * fwd_n + d_right * right_n
-        self._ve += d_fwd * fwd_e + d_right * right_e
-        self._vd += _clamp(vd_d - self._vd, -VERT_ACCEL * dt, VERT_ACCEL * dt)
-
-    def _command_engage(self, dt):
-        """Collision course in GUIDED. Closing speed is the hit ceiling."""
+        pitch = att.get("pitch")
+        if pitch is None:
+            pitch = 0.0
+        cmd_az = self._shape_error("_az_f", az, dt)
+        cmd_el = self._shape_error("_el_f", el_cam, dt)
         with self._lock:
             v_max = self._hit_mps
-        self._command_collision(dt, v_close_max=v_max, gentle=False)
+        if chase:
+            if self._chase_since is None:
+                self._chase_since = self.now
+            ramp = _clamp((self.now - self._chase_since) / 0.6, 0.0, 1.0)
+            az_k = max(0.0, 1.0 - abs(cmd_az) / math.radians(28.0))
+            excess = max(0.0, abs(cmd_el) - math.radians(12.0))
+            el_k = max(0.2, 1.0 - excess / math.radians(22.0))
+            s = v_max * az_k * el_k * ramp
+            vd_cap = min(8.0, v_max)
+        else:
+            s = 0.0
+            vd_cap = 6.0
+        # Elevation the box would have with the nose level. Budgeting from
+        # the measured elevation makes the cap collapse as soon as the nose
+        # drops, and the accel then hunts.
+        g = 9.80665
+        half = math.radians(V_FOV_DEG) * 0.5
+        guard = math.radians(6.0)
+        el_level = el_cam + pitch
+        room_down = _clamp(half - guard - el_level, 0.0, math.radians(14.0))
+        room_up = _clamp(half - guard + el_level, math.radians(2.0), math.radians(10.0))
+        a_down = g * math.tan(room_down)
+        a_up = g * math.tan(room_up)
+        own = self._own_vel()
+        cy, sy = math.cos(yaw), math.sin(yaw)
+        if own is not None:
+            base_along = own[0] * cy + own[1] * sy
+            base_right = -own[0] * sy + own[1] * cy
+            vd_now = own[2]
+        else:
+            base_along = self._vn * cy + self._ve * sy
+            base_right = -self._vn * sy + self._ve * cy
+            vd_now = self._vd
+        # No backward bias. A held nose-up speed runs away and the box hunts.
+        # Climb is what centers a target above the boresight.
+        err = s - base_along
+        if err >= 0.0:
+            a_want = min(a_down, err / dt)
+        else:
+            a_want = max(-a_up, err / dt)
+        # About 8°/s of pitch near level, so the vertical loop can keep up.
+        jerk = 1.4
+        self._a_cmd += _clamp(a_want - self._a_cmd, -jerk * dt, jerk * dt)
+        v_along = base_along + self._a_cmd * dt
+        if err >= 0.0:
+            v_along = min(v_along, s)
+        else:
+            v_along = max(v_along, s)
+        bleed = min(2.0, a_up) * dt
+        if base_right > 0.0:
+            v_right = max(0.0, base_right - bleed)
+        else:
+            v_right = min(0.0, base_right + bleed)
+        self._vn = v_along * cy - v_right * sy
+        self._ve = v_along * sy + v_right * cy
+        sp = math.hypot(self._vn, self._ve)
+        if sp > v_max > 1e-3:
+            self._vn *= v_max / sp
+            self._ve *= v_max / sp
+            v_along = self._vn * cy + self._ve * sy
+        # Full vertical speed at 8° off the crosshair, then less. While the
+        # box is near the center, also climb with the closure so a closing
+        # range does not walk a level target up the 15° mount.
+        vd_fb = -_clamp(cmd_el * (vd_cap / math.radians(8.0)), -vd_cap, vd_cap)
+        vd_ff = 0.0
+        if chase and abs(el_cam) < math.radians(8.0) and v_along > 0.0:
+            rel = _clamp(pitch + math.radians(CAM_TILT_DEG),
+                         math.radians(-35.0), math.radians(35.0))
+            vd_ff = -v_along * math.tan(rel)
+        vd_d = _clamp(vd_fb + vd_ff, -vd_cap, vd_cap)
+        a_v = 8.0
+        self._vd = vd_now + _clamp(vd_d - vd_now, -a_v * dt, a_v * dt)
+        self._vd = _clamp(self._vd, -vd_cap, vd_cap)
+        self._speed_cmd = math.hypot(self._vn, self._ve)
+        b.guided_velocity(self._vn, self._ve, self._vd,
+                          yaw_deg=self._yaw_toward(yaw, az, dt))
 
     def _engage_param_values(self):
         """FC ceilings for this engage. The command itself may be slower."""
@@ -838,9 +812,11 @@ class WifiTarget:
         self._restore_params()
         self._vn = self._ve = self._vd = 0.0
         self._speed_cmd = 0.0
-        self._los_prev = None
-        self._los_rate = 0.0
         self._yaw_cmd = None
+        self._az_f = self._el_f = None
+        self._az_prev = self._el_prev = None
+        self._chase_since = None
+        self._a_cmd = 0.0
         self._lock_since = None
         self._vis_t = 0.0
         self._rel = None

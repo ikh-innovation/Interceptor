@@ -44,6 +44,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "flight_reconstruction"
 _STAMP = re.compile(r"^control_(\d{4})(\d{2})(\d{2})_(\d{6})\.csv$")
+HTML_VERSION = "2"
 _DAY_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EARTH_R = 6378137.0
 FRAME_W, FRAME_H = 640, 480
@@ -471,19 +472,26 @@ HTML = """<!DOCTYPE html>
 <meta charset="utf-8">
 <title>__TITLE__</title>
 <style>
-  body { margin: 0; font: 14px/1.4 sans-serif; color: #1c2833; display: flex; height: 100vh; }
+  body { margin: 0; height: 100vh; display: flex; background: #f3f4f6; color: #14161c;
+    font: 14px/1.4 ui-sans-serif, system-ui, sans-serif; }
   #stage { position: relative; flex: 1; min-width: 0; }
-  #view { width: 100%; height: 100%; background: #f7f9fb; display: block; cursor: grab; }
-  #card { position: absolute; top: 12px; left: 12px; width: 248px; background: #fff; border: 1px solid #111; padding: 8px; pointer-events: none; }
-  #cardtag { font-weight: 700; font-size: 18px; }
-  #cardnote { margin-top: 6px; font-size: 12px; white-space: pre-line; }
-  canvas.tile { width: 100%; height: auto; background: #fff; border: 1px solid #111; image-rendering: pixelated; display: none; }
+  #view { width: 100%; height: 100%; background: #f7f8fb; display: block; cursor: grab; }
+  #card { position: absolute; top: 12px; left: 12px; width: 220px; background: #fff;
+    border: 1px solid #e4e7ec; border-radius: 12px; box-shadow: 0 8px 24px #0002;
+    padding: 10px 12px; pointer-events: none; color: #070835; }
+  #cardtag { font-weight: 700; font-size: 16px; }
+  #cardnote { margin-top: 6px; font-size: 12px; white-space: pre-line; color: #14161c; }
+  canvas.tile { width: 100%; height: auto; background: #fff; border: 1px solid #e4e7ec;
+    border-radius: 8px; image-rendering: pixelated; display: none; margin-top: 8px; }
   canvas.tile.on { display: block; }
-  aside { width: 300px; box-sizing: border-box; padding: 14px 16px; border-left: 1px solid #d5d8dc; overflow: auto; }
-  h1 { font-size: 16px; margin: 0 0 8px; }
-  p { margin: 0 0 10px; }
-  button { margin-right: 6px; }
-  .readout { font-variant-numeric: tabular-nums; white-space: pre-line; }
+  aside { width: 260px; box-sizing: border-box; padding: 16px; background: #fff;
+    border-left: 1px solid #e4e7ec; overflow: auto; }
+  h1 { font-size: 15px; margin: 0 0 8px; color: #070835; font-weight: 650; }
+  p { margin: 0 0 10px; color: #5e6872; font-size: 13px; }
+  button { margin: 0 8px 8px 0; border: 1px solid #e4e7ec; background: #fff; color: #070835;
+    border-radius: 8px; padding: 6px 10px; font: inherit; font-weight: 650; cursor: pointer; }
+  .readout { font-variant-numeric: tabular-nums; white-space: pre-line; color: #14161c; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
 </style>
 </head>
 <body>
@@ -497,19 +505,18 @@ HTML = """<!DOCTYPE html>
 </div>
 <aside>
   <h1>__TITLE__</h1>
-  <p>Drag to orbit the 3D view. Scroll to zoom. Move along the path: that moment stays at the top left, including its GPS position.</p>
-  <p>The path is our aircraft. Blue had no box. Red had a box. Yellow is the pilot in ACRO. Black arrows point the nose. Numbers are each second.</p>
-  <p>Roll swing __ROLL__°. Pitch swing __PITCH__°. Yaw swing __YAW__°. __BOXES__ boxes. This file draws the box itself, so it still shows on another computer.</p>
-  <canvas class="tile" id="frame"></canvas>
+  <p>Drag to orbit. Scroll to zoom. Move along the path and that moment stays at the top left.</p>
+  <p><span class="swatch" style="background:#2a6ec8"></span>throttle
+     <span class="swatch" style="background:#c0392b"></span>box
+     <span class="swatch" style="background:#E6B000"></span>pilot in ACRO</p>
+  <p>Roll __ROLL__°. Pitch __PITCH__°. Yaw __YAW__°. __BOXES__ boxes.</p>
   <p class="readout" id="readout"></p>
   <p><button id="prev" type="button">Previous box</button><button id="next" type="button">Next box</button></p>
-  <p>A detection is a white frame. The black cross is the image center. The black rectangle is the box. No detection leaves that screen empty.</p>
 </aside>
 <script>
 const FLIGHT = __DATA__;
 const canvas = document.getElementById("view");
 const ctx = canvas.getContext("2d");
-const tile = document.getElementById("frame");
 const cardtile = document.getElementById("cardimg");
 const cardtag = document.getElementById("cardtag");
 const cardnote = document.getElementById("cardnote");
@@ -718,7 +725,6 @@ function show(i) {
   const name = p.label == null ? "" : String(p.label);
   cardtag.textContent = name || ("t " + p.t.toFixed(1) + " s");
   drawTile(cardtile, p);
-  drawTile(tile, p);
   const where = p.box
     ? ("box " + p.ex.toFixed(0) + " px right, " + p.ey.toFixed(0) + " px down from center")
     : "no detection";
@@ -1010,9 +1016,10 @@ def _html_fresh(dest, src):
             return False
         saved = mark.read_text().split()
         info = src.stat()
-        return (len(saved) == 3 and saved[0] == src.name
+        return (len(saved) >= 4 and saved[0] == src.name
                 and saved[1] == str(info.st_size)
                 and saved[2] == str(int(info.st_mtime))
+                and saved[3] == HTML_VERSION
                 and dest.stat().st_mtime >= info.st_mtime)
     except OSError:
         return False
@@ -1021,7 +1028,7 @@ def _html_fresh(dest, src):
 def _remember_source(dest, src):
     info = src.stat()
     dest.with_suffix(".src").write_text(
-        "%s %d %d\n" % (src.name, info.st_size, int(info.st_mtime)))
+        "%s %d %d %s\n" % (src.name, info.st_size, int(info.st_mtime), HTML_VERSION))
 
 
 def _write_index(by_day, days):
@@ -1030,6 +1037,14 @@ def _write_index(by_day, days):
     tmp = by_day / ".index.json.tmp"
     tmp.write_text(payload)
     os.replace(tmp, by_day / "index.json")
+
+
+def _flight_time(path):
+    match = _STAMP.match(Path(path).name)
+    if not match:
+        return ""
+    stamp = match.group(4)
+    return "%s:%s" % (stamp[0:2], stamp[2:4])
 
 
 def _has_track(path):
@@ -1109,7 +1124,7 @@ def publish_all(log_dir=None, out_root=None):
                 continue
             if _html_fresh(dest, path):
                 keep.add(name)
-                flights.append({"n": number, "name": name})
+                flights.append({"n": number, "name": name, "time": _flight_time(path)})
                 skipped += 1
                 continue
             try:
@@ -1122,7 +1137,7 @@ def publish_all(log_dir=None, out_root=None):
             write_html(points, day_dir, name[:-5], name)
             _remember_source(dest, path)
             keep.add(name)
-            flights.append({"n": number, "name": name})
+            flights.append({"n": number, "name": name, "time": _flight_time(path)})
             built += 1
             print("publish %s" % dest, flush=True)
         for old in list(day_dir.glob("flight_*.html")):

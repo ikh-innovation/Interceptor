@@ -15,6 +15,7 @@ import cv2
 FLIGHT_ROOT = Path(__file__).resolve().parents[1] / "flight_reconstruction" / "by_day"
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HTML_RE = re.compile(r"^flight_\d+_\d{4}-\d{2}-\d{2}\.html$")
+_TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 
 
 def flight_catalog():
@@ -27,6 +28,16 @@ def flight_catalog():
     days = data.get("days") if isinstance(data, dict) else None
     if not isinstance(days, list):
         return {"days": []}
+    for day in days:
+        flights = day.get("flights") if isinstance(day, dict) else None
+        if not isinstance(flights, list):
+            continue
+        for item in flights:
+            if not isinstance(item, dict):
+                continue
+            clock = item.get("time")
+            if not isinstance(clock, str) or not _TIME_RE.match(clock):
+                item.pop("time", None)
     return {"days": days}
 
 
