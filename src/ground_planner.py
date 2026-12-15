@@ -1484,7 +1484,7 @@ var pathLayer = L.layerGroup().addTo(map);
 var fenceGroup = L.layerGroup().addTo(map);
 var draftLayer = L.layerGroup().addTo(map);
 var tool = null, draft = [], circleAt = null, circleR = null, localFence = null, centered = false, camOn = false;
-var geom = null, listKey = "", flightTick = 0, pointHeading = 0, flightOpen = {};
+var geom = null, listKey = "", flightTick = 0, pointHeading = 0, pointFixed = false, flightOpen = {};
 
 function alt() { return Number(document.getElementById("alt").value || 40); }
 function speed() { return Number(document.getElementById("speed").value || 8); }
@@ -1567,7 +1567,7 @@ function addArrow(layer, from, headingDeg) {
   layer.addLayer(L.polygon([tip, left, right], {color:"#070835", weight:1, fillColor:"#070835", fillOpacity:1}));
 }
 function dropDraft() {
-  draft = []; circleAt = null; circleR = null; pointHeading = 0;
+  draft = []; circleAt = null; circleR = null; pointHeading = 0; pointFixed = false;
   paintDraft(); hideAsk(); hint("");
 }
 function maybeAsk() {
@@ -1601,6 +1601,8 @@ document.querySelectorAll(".tools button[data-tool]").forEach(function(b){
   b.addEventListener("click", function(){
     tool = b.getAttribute("data-tool");
     dropDraft();
+    if (tool === "point") map.doubleClickZoom.disable();
+    else map.doubleClickZoom.enable();
     document.querySelectorAll(".tools button[data-tool]").forEach(function(x){ x.classList.toggle("on", x === b); });
     toolHint();
   });
@@ -1612,9 +1614,13 @@ function acceptShape(j) {
     dropDraft();
   }
 }
-document.getElementById("ask-yes").addEventListener("click", function(){
+function confirmAsk() {
   var pts = draft.map(function(p){ return [p.lat, p.lng]; });
   if (tool === "point" && draft.length === 1) {
+    if (!pointFixed) {
+      hint("Click again to aim the nose.");
+      return;
+    }
     post("/api/geometry", {kind:"point", lat:pts[0][0], lon:pts[0][1], alt:alt(), speed:speed(), heading: pointHeading}).then(acceptShape);
   } else if (tool === "line" && draft.length >= 2) {
     post("/api/geometry", {kind:"line", points:pts, alt:alt(), speed:speed()}).then(acceptShape);
@@ -1631,6 +1637,15 @@ document.getElementById("ask-yes").addEventListener("click", function(){
       } else showErr(j);
     });
   }
+}
+document.getElementById("ask-yes").addEventListener("click", confirmAsk);
+document.addEventListener("keydown", function(e) {
+  if (e.key !== "Enter") return;
+  var tag = e.target && e.target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (!document.getElementById("ask").classList.contains("show")) return;
+  e.preventDefault();
+  confirmAsk();
 });
 document.getElementById("ask-no").addEventListener("click", function(){
   dropDraft();
@@ -1661,13 +1676,15 @@ map.on("click", function(e){
         return;
       }
       pointHeading = aim;
+      pointFixed = true;
       paintDraft();
       showAsk(lookAsk(pointHeading));
-      hint("Click again to fix the arrow, or press Yes.");
+      hint("Press Enter to use this arrow.");
       return;
     }
     draft = [e.latlng];
     pointHeading = 0;
+    pointFixed = false;
     paintDraft();
     showAsk(lookAsk(pointHeading));
     hint("Click again to aim the nose.");
@@ -1686,7 +1703,7 @@ map.on("click", function(e){
   draft.push(e.latlng); paintDraft(); maybeAsk();
 });
 map.on("mousemove", function(e){
-  if (tool !== "point" || draft.length !== 1) return;
+  if (tool !== "point" || draft.length !== 1 || pointFixed) return;
   var next = headingOf(draft[0], e.latlng);
   if (next == null) return;
   pointHeading = next;
