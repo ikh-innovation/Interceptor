@@ -1,14 +1,46 @@
 
 from __future__ import annotations
 
+import json
+import re
 import socket
 import threading
-import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from pathlib import Path
 from time import perf_counter, sleep
+from urllib.parse import parse_qs, urlparse
 
 import cv2
+
+FLIGHT_ROOT = Path(__file__).resolve().parents[1] / "flight_reconstruction" / "by_day"
+_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_HTML_RE = re.compile(r"^flight_\d+_\d{4}-\d{2}-\d{2}\.html$")
+
+
+def flight_catalog():
+    """Day index written by flight_reconstruction --publish. Newest day first."""
+    path = FLIGHT_ROOT / "index.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"days": []}
+    days = data.get("days") if isinstance(data, dict) else None
+    if not isinstance(days, list):
+        return {"days": []}
+    return {"days": days}
+
+
+def flight_file(day, name):
+    """HTML for one flight, or None when the name could leave by_day/."""
+    if not _DAY_RE.match(day or "") or not _HTML_RE.match(name or ""):
+        return None
+    if not name.endswith("_" + day + ".html"):
+        return None
+    root = FLIGHT_ROOT.resolve()
+    path = (root / day / name).resolve()
+    if root not in path.parents or not path.is_file():
+        return None
+    return path
 
 _BOUNDARY = "seekerframe"
 
@@ -100,6 +132,14 @@ class MJPEGServer:
                     self._state()
                 elif path == "/cmd":
                     self._cmd()
+                elif path == "/flights":
+                    self._json(flight_catalog())
+                elif path.startswith("/flights/"):
+                    parts = [part for part in path.split("/") if part]
+                    if len(parts) != 3:
+                        self.send_error(404)
+                    else:
+                        self._flight_html(parts[1], parts[2])
                 else:
                     self.send_error(404)
 
@@ -108,7 +148,7 @@ class MJPEGServer:
                 self._json(dict(service="seeker-drone", version=1,
                                 id=ident["id"], name=ident["name"],
                                 endpoints=["/state", "/stream", "/snapshot",
-                                           "/cmd"]))
+                                           "/cmd", "/flights"]))
 
             def _json(self, obj, code=200):
                 body = json.dumps(obj).encode()
@@ -181,6 +221,28 @@ class MJPEGServer:
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(jpeg)
+
+            def _flight_html(self, day, name):
+                path = flight_file(day, name)
+                if path is None:
+                    self.send_error(404)
+                    return
+                try:
+                    size = path.stat().st_size
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    with open(path, "rb") as handle:
+                        while True:
+                            chunk = handle.read(65536)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
 
             def _send_stream(self):
                 self.send_response(200)

@@ -237,6 +237,24 @@ class _Drone(BaseHTTPRequestHandler):
                 self.cmds.append(q)
             self._json(dict(applied=list(q), refused="", linked=True,
                             mission=dict(phase="PILOT", target=dict(state="IDLE"))))
+        elif path == "/flights":
+            self._json({"days": [
+                {"date": "2026-12-01", "flights": [
+                    {"n": 2, "name": "flight_2_2026-12-01.html"},
+                    {"n": 1, "name": "flight_1_2026-12-01.html"},
+                    {"n": 9, "name": "../secret.html"},
+                ]},
+                {"date": "2026-12-14", "flights": [
+                    {"n": 1, "name": "flight_1_2026-12-14.html"},
+                ]},
+            ]})
+        elif path == "/flights/2026-12-14/flight_1_2026-12-14.html":
+            body = b"<!DOCTYPE html><title>flight_1_2026-12-14</title><p>plot</p>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif path == "/stream":
             body = b"--seekerframe\r\nContent-Type: image/jpeg\r\n\r\n\xff\xd8\xff\xd9\r\n"
             self.send_response(200)
@@ -325,6 +343,10 @@ class PlannerHttpTests(unittest.TestCase):
         self.assertIn(">ABORT<", page)
         self.assertIn("Auto-engage", page)
         self.assertIn('id="hit"', page)
+        self.assertIn('id="plot"', page)
+        self.assertIn("flight-days", page)
+        self.assertNotIn("drawer-gear", page)
+        self.assertNotIn("Settings for", page)
         with urllib.request.urlopen(self.base + "/logo.svg", timeout=2) as logo:
             self.assertEqual(logo.status, 200)
             self.assertIn(b"<svg", logo.read(400))
@@ -349,10 +371,99 @@ class PlannerHttpTests(unittest.TestCase):
             chunk = resp.read()
         self.assertIn(b"\xff\xd8", chunk)
 
+    def test_flight_list_is_newest_day_first(self):
+        port = self.drone.server_address[1]
+        q = urllib.parse.urlencode({"ip": "127.0.0.1", "port": port})
+        with urllib.request.urlopen(self.base + "/api/flights?" + q, timeout=3) as resp:
+            data = json.loads(resp.read())
+        self.assertEqual([day["date"] for day in data["days"]], ["2026-12-14", "2026-12-01"])
+        self.assertEqual([item["name"] for item in data["days"][1]["flights"]],
+                         ["flight_1_2026-12-01.html", "flight_2_2026-12-01.html"])
+        name = data["days"][0]["flights"][0]["name"]
+        with urllib.request.urlopen(
+                self.base + "/api/flight/2026-12-14/" + name + "?" + q, timeout=3) as resp:
+            self.assertIn(b"flight_1_2026-12-14", resp.read())
+        for bad in (
+            "/api/flight/2026-12-14/flight_1_2026-12-01.html?" + q,
+            "/api/flight/..%2F..%2Fetc/flight_1_2026-12-14.html?" + q,
+        ):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(self.base + bad, timeout=3)
+            self.assertEqual(ctx.exception.code, 404)
+        with urllib.request.urlopen(
+                self.base + "/api/flights?ip=127.0.0.1/evil&port=80", timeout=3) as resp:
+            self.assertEqual(json.loads(resp.read())["days"], [])
+
     def test_bad_ip_is_refused(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self._post("/api/drone", dict(ip="not-an-ip"))
         self.assertEqual(ctx.exception.code, 400)
+
+
+class FlightPublishTests(unittest.TestCase):
+    def test_second_numbers_match_the_slow_scan(self):
+        import flight_reconstruction as fr
+        points = [{"t": t} for t in (0.0, 0.4, 0.6, 1.2, 2.0, 2.05, 3.4)]
+        self.assertEqual(fr.assign_labels(points), fr._assign_labels_scan(points))
+        backwards = [{"t": t} for t in (0.0, 2.0, 1.0, 3.0)]
+        self.assertEqual(fr.assign_labels(backwards), fr._assign_labels_scan(backwards))
+        short = [{"t": 0.0}, {"t": 0.2}, {"t": 0.4}]
+        self.assertEqual(fr.assign_labels(short), [1, 2, 3])
+
+    def test_publish_numbers_each_day_and_skips_a_fresh_page(self):
+        import flight_reconstruction as fr
+        import mjpeg_stream
+
+        root = tempfile.mkdtemp()
+        try:
+            logs = os.path.join(root, "logs")
+            out = os.path.join(root, "by_day")
+            os.makedirs(logs)
+            good = "t_s,north_m,east_m,alt_m,mode\n0,0,0,10,GUIDED\n1,1,0,11,ACRO\n2,2,0,12,ACRO\n"
+            names = (
+                "control_20261201_100000.csv",
+                "control_20261201_120000.csv",
+                "control_20261214_090000.csv",
+            )
+            for name in names:
+                with open(os.path.join(logs, name), "w") as handle:
+                    handle.write(good)
+            with open(os.path.join(logs, "control_20261214_100000.csv"), "w") as handle:
+                handle.write("t_s,north_m,east_m,alt_m\n")
+            with open(os.path.join(logs, "notes.csv"), "w") as handle:
+                handle.write(good)
+            with open(os.path.join(logs, "control_20261106_094200.csv"), "w") as handle:
+                handle.write("t_s,mode\n0,STABILIZE\n1,STABILIZE\n")
+            first = fr.publish_all(logs, out)
+            self.assertEqual([day["date"] for day in first["days"]], ["2026-12-14", "2026-12-01"])
+            self.assertEqual([item["name"] for item in first["days"][0]["flights"]],
+                             ["flight_1_2026-12-14.html"])
+            self.assertEqual([item["name"] for item in first["days"][1]["flights"]],
+                             ["flight_1_2026-12-01.html", "flight_2_2026-12-01.html"])
+            page_path = os.path.join(out, "2026-12-14", "flight_1_2026-12-14.html")
+            with open(page_path) as handle:
+                page = handle.read()
+            self.assertIn("#E6B000", page)
+            self.assertIn('"mode": "ACRO"', page)
+            self.assertFalse(os.path.isdir(os.path.join(out, "2026-12-14", "frames")))
+            written = os.path.getmtime(page_path)
+            second = fr.publish_all(logs, out)
+            self.assertEqual(second["days"], first["days"])
+            self.assertEqual(os.path.getmtime(page_path), written)
+            orig = mjpeg_stream.FLIGHT_ROOT
+            mjpeg_stream.FLIGHT_ROOT = __import__("pathlib").Path(out)
+            try:
+                self.assertEqual(mjpeg_stream.flight_catalog()["days"][0]["date"], "2026-12-14")
+                found = mjpeg_stream.flight_file("2026-12-14", "flight_1_2026-12-14.html")
+                self.assertIsNotNone(found)
+                self.assertIsNone(mjpeg_stream.flight_file("2026-12-14", "flight_1_2026-12-01.html"))
+                self.assertIsNone(mjpeg_stream.flight_file("..", "flight_1_2026-12-14.html"))
+                self.assertIsNone(mjpeg_stream.flight_file("2026-12-14", "../flight_1_2026-12-14.html"))
+            finally:
+                mjpeg_stream.FLIGHT_ROOT = orig
+        finally:
+            import shutil
+            shutil.rmtree(root)
 
 
 if __name__ == "__main__":

@@ -34,4 +34,9 @@ if [ ! -e /dev/video0 ]; then
         sleep 1
     done
 fi
+
+mkdir -p "${HOME}/wasp-logs"
+flock -n "${HOME}/wasp-logs/flights.lock" \
+    python3 -u flight_reconstruction.py --publish \
+    >> "${HOME}/wasp-logs/flights.log" 2>&1 &
 exec ./run.py

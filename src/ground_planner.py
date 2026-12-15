@@ -16,6 +16,7 @@ import json
 import math
 import os
 import queue
+import re
 import socket
 import struct
 import threading
@@ -298,6 +299,61 @@ def is_drone_hello(body):
     except (TypeError, ValueError):
         return False
     return isinstance(data, dict) and data.get("service") == "seeker-drone"
+
+
+_FLIGHT_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_FLIGHT_NAME = re.compile(r"^flight_\d+_\d{4}-\d{2}-\d{2}\.html$")
+_FLIGHT_HOST = re.compile(r"^[A-Za-z0-9.\-]+$")
+
+
+def flight_url(day, name, ip, port):
+    """Drone URL for one flight page, or None when the pieces are not safe."""
+    day = str(day or "")
+    name = str(name or "")
+    ip = str(ip or "")
+    if not _FLIGHT_DAY.match(day) or not _FLIGHT_NAME.match(name):
+        return None
+    if not name.endswith("_" + day + ".html"):
+        return None
+    if not _FLIGHT_HOST.match(ip):
+        return None
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return None
+    if port < 1 or port > 65535:
+        return None
+    return "http://%s:%d/flights/%s/%s" % (ip, port, day, name)
+
+
+def flight_catalog(data):
+    """Days newest first. Names that are not flight_N_DATE.html are dropped."""
+    if not isinstance(data, dict):
+        return {"days": []}
+    days = []
+    for day in data.get("days") or []:
+        if not isinstance(day, dict):
+            continue
+        date = str(day.get("date") or "")
+        if not _FLIGHT_DAY.match(date):
+            continue
+        flights = []
+        for item in day.get("flights") or []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "")
+            if not _FLIGHT_NAME.match(name) or not name.endswith("_" + date + ".html"):
+                continue
+            try:
+                number = int(item.get("n"))
+            except (TypeError, ValueError):
+                number = len(flights) + 1
+            flights.append({"n": number, "name": name})
+        flights.sort(key=lambda item: item["n"])
+        if flights:
+            days.append({"date": date, "flights": flights})
+    days.sort(key=lambda item: item["date"], reverse=True)
+    return {"days": days}
 
 
 def probe_drone(ip, port=DRONE_PORT, timeout=SCAN_TIMEOUT):
@@ -958,6 +1014,10 @@ def _handler(link):
                 self._bytes(map_vendor(name), kind, 86400)
             elif path == "/camera":
                 self._camera()
+            elif path == "/api/flights":
+                self._flights()
+            elif path.startswith("/api/flight/"):
+                self._flight_page()
             else:
                 self.send_error(404)
 
@@ -1037,6 +1097,56 @@ def _handler(link):
             finally:
                 resp.close()
 
+        def _flight_query(self):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            ip = (q.get("ip") or [""])[0]
+            port = (q.get("port") or ["8080"])[0]
+            return ip, port
+
+        def _flights(self):
+            ip, port = self._flight_query()
+            if flight_url("2000-01-01", "flight_1_2000-01-01.html", ip, port) is None:
+                self._json({"days": []})
+                return
+            url = "http://%s:%d/flights" % (ip, int(port))
+            try:
+                with urllib.request.urlopen(url, timeout=4) as resp:
+                    data = json.loads(resp.read(2_000_000).decode() or "{}")
+            except Exception:
+                data = {"days": []}
+            self._json(flight_catalog(data))
+
+        def _flight_page(self):
+            parts = urlparse_path(self.path).split("/")
+            if len(parts) != 5:
+                self.send_error(404)
+                return
+            ip, port = self._flight_query()
+            url = flight_url(parts[3], parts[4], ip, port)
+            if not url:
+                self.send_error(404)
+                return
+            try:
+                resp = urllib.request.urlopen(url, timeout=60)
+            except Exception:
+                self.send_error(502, "flight unavailable")
+                return
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                resp.close()
+
         def _json(self, obj, code=200):
             self._send(code, "application/json", json.dumps(obj).encode(), cache=False)
 
@@ -1106,39 +1216,43 @@ header { display:flex; align-items:center; gap:14px; padding:8px 16px;
 .drawer-head b { font-size:15px; color:var(--navy); }
 .drawer-head button { margin-left:auto; border:0; background:transparent; font:inherit;
   cursor:pointer; color:var(--muted); padding:6px 8px; }
-#drawer-back { margin-left:0; margin-right:auto; color:var(--navy); font-weight:650; }
 .drawer-body { padding:14px 16px; overflow:auto; display:flex; flex-direction:column; gap:10px; }
-#drawer-list[hidden], #drawer-gear[hidden] { display:none !important; }
 .add-drone { display:flex; gap:8px; }
 .add-drone input { margin:0; flex:1; min-width:0; }
 .add-drone button { flex:none; border:0; background:var(--navy); color:#fff;
   border-radius:8px; padding:8px 14px; font-weight:650; }
 #drawer-scan { border:1px solid var(--line); background:#fff; color:var(--navy);
   border-radius:8px; padding:8px 12px; font:inherit; font-weight:650; cursor:pointer; }
-.drone-row { display:flex; gap:8px; align-items:stretch; }
-.drone-row button.pick { flex:1; text-align:left; border:1px solid var(--line); background:#fff;
+.drone-block { display:flex; flex-direction:column; gap:6px; }
+.drone-block button.pick { text-align:left; border:1px solid var(--line); background:#fff;
   border-radius:10px; padding:8px 10px; cursor:pointer; font:inherit; }
-.drone-row button.pick.on { border-color:var(--navy); background:#f4f5fb; }
-.drone-row button.pick b { display:block; color:var(--navy); font-weight:650; }
-.drone-row button.pick span { display:block; color:var(--muted); font-size:12px; }
-.drone-row button.gear { width:42px; border:1px solid var(--line); background:#fff; border-radius:10px;
-  cursor:pointer; font-size:18px; color:var(--navy); }
+.drone-block button.pick.on { border-color:var(--navy); background:#f4f5fb; }
+.drone-block button.pick b { display:block; color:var(--navy); font-weight:650; }
+.drone-block button.pick span { display:block; color:var(--muted); font-size:12px; }
+.flight-days { display:flex; flex-direction:column; gap:8px; }
+.flight-day-name { font-size:12px; font-weight:700; color:var(--navy); }
+.flight-file { display:block; width:100%; text-align:left; border:0; background:transparent;
+  padding:2px 0 2px 12px; cursor:pointer; font:12px/1.35 ui-sans-serif, system-ui, sans-serif;
+  color:var(--text); }
+.flight-file:hover { color:var(--navy); text-decoration:underline; }
+.flight-empty { margin:0; color:var(--muted); font-size:12px; }
 #drawer-empty { margin:0; color:var(--muted); font-size:13px; }
-.gear-note { margin:0; color:var(--muted); font-size:12px; }
-.gear-block h3 { margin:8px 0 6px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
-.gear-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 8px; }
-.gear-row span { color:var(--text); font-size:13px; }
-.seg { display:flex; flex-wrap:wrap; gap:4px; }
-.seg button { border:1px solid var(--line); background:#fff; border-radius:8px; padding:5px 8px;
-  font:inherit; font-size:12px; cursor:pointer; }
-.seg button.on { background:var(--navy); color:#fff; border-color:var(--navy); }
-.gear-row input { width:88px; margin:0; }
+#plot { position:absolute; inset:0; z-index:800; background:var(--bg);
+  display:flex; flex-direction:column; }
+#plot[hidden] { display:none !important; }
+.plot-bar { display:flex; align-items:center; gap:12px; padding:8px 12px;
+  background:#fff; border-bottom:1px solid var(--line); }
+#plot-close { border:1px solid var(--line); background:#fff; color:var(--navy);
+  border-radius:8px; padding:6px 12px; font:inherit; font-weight:650; cursor:pointer; }
+#plot-name { color:var(--navy); font-weight:650; font-size:13px; overflow:hidden;
+  text-overflow:ellipsis; white-space:nowrap; }
+#plot-frame { flex:1; width:100%; border:0; background:#fff; }
 #who { margin:0; color:var(--navy); font-weight:650; }
 #status { font-size:11px; font-weight:700; letter-spacing:.06em;
   text-transform:uppercase; padding:5px 10px; border-radius:999px; background:#f6f1e2; color:var(--warn); }
 #status.ok { background:#e7f6ee; color:var(--ok); }
 #status.bad { background:#fdecec; color:var(--bad); }
-main { flex:1; display:flex; min-height:0; }
+main { flex:1; display:flex; min-height:0; position:relative; }
 #mapwrap { flex:1; position:relative; min-width:0; }
 #map { position:absolute; inset:0; background:#d5dbe3; }
 .tools { position:absolute; z-index:500; top:12px; left:50%; transform:translateX(-50%);
@@ -1220,7 +1334,6 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
 <div id="shade"></div>
 <div id="drawer">
   <div class="drawer-head">
-    <button type="button" id="drawer-back" hidden>Back</button>
     <b id="drawer-title">Drones</b>
     <button type="button" id="drawer-close" aria-label="Close">Close</button>
   </div>
@@ -1234,7 +1347,6 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
     <p id="drawer-empty">No drone on this network.</p>
     <div id="drawer-drones"></div>
   </div>
-  <div class="drawer-body" id="drawer-gear" hidden></div>
 </div>
 <header>
   <button type="button" id="burger" aria-label="Drones"><i></i><i></i><i></i></button>
@@ -1312,6 +1424,13 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
     <p class="err" id="err"></p>
     <div class="stats" id="meta"></div>
   </div></aside>
+  <div id="plot" hidden>
+    <div class="plot-bar">
+      <button type="button" id="plot-close">Back to map</button>
+      <span id="plot-name"></span>
+    </div>
+    <iframe id="plot-frame" title="Flight"></iframe>
+  </div>
 </main>
 <script>
 var map = L.map("map", {zoomControl:true}).setView([37.90, 23.70], 15);
@@ -1324,7 +1443,7 @@ var pathLayer = L.layerGroup().addTo(map);
 var fenceGroup = L.layerGroup().addTo(map);
 var draftLayer = L.layerGroup().addTo(map);
 var tool = null, draft = [], circleAt = null, circleR = null, localFence = null, centered = false, camOn = false;
-var geom = null, listKey = "", gearId = "", gearIp = "";
+var geom = null, listKey = "", flightTick = 0;
 
 function alt() { return Number(document.getElementById("alt").value || 40); }
 function speed() { return Number(document.getElementById("speed").value || 8); }
@@ -1492,13 +1611,7 @@ function closeDrawer() {
 document.getElementById("burger").addEventListener("click", openDrawer);
 document.getElementById("shade").addEventListener("click", closeDrawer);
 document.getElementById("drawer-close").addEventListener("click", closeDrawer);
-document.getElementById("drawer-back").addEventListener("click", function(){
-  gearId = ""; gearIp = "";
-  document.getElementById("drawer-gear").hidden = true;
-  document.getElementById("drawer-list").hidden = false;
-  document.getElementById("drawer-back").hidden = true;
-  document.getElementById("drawer-title").textContent = "Drones";
-});
+document.getElementById("plot-close").addEventListener("click", closePlot);
 document.getElementById("drawer-scan").addEventListener("click", function(){ fetch("/api/discover"); });
 document.getElementById("add-drone").addEventListener("submit", function(ev){
   ev.preventDefault();
@@ -1524,20 +1637,23 @@ function shortId(id) {
 }
 function paintDroneList(j) {
   var rows = j.drones || [];
-  var key = rows.map(function(d){ return d.id + "@" + d.ip + (d.up === false ? "!" : ""); }).join("|");
+  var key = rows.map(function(d){ return d.id + "@" + d.ip + ":" + (d.port || 8080) + (d.up === false ? "!" : ""); }).join("|");
   var box = document.getElementById("drawer-drones");
   var empty = document.getElementById("drawer-empty");
   empty.hidden = rows.length > 0;
   var net = j.network || "this network";
   empty.textContent = (j.scanning && !rows.length) ? ("Searching " + net + "…") : ("No drone on " + net + ".");
+  flightTick += 1;
+  var due = (flightTick % 32) === 1;
   if (key !== listKey) {
     listKey = key;
     box.innerHTML = "";
     rows.forEach(function(row){
-      var line = document.createElement("div");
-      line.className = "drone-row";
-      line.setAttribute("data-id", row.id);
-      line.setAttribute("data-ip", row.ip);
+      var block = document.createElement("div");
+      block.className = "drone-block";
+      block.setAttribute("data-id", row.id);
+      block.setAttribute("data-ip", row.ip);
+      block.setAttribute("data-port", row.port || 8080);
       var pick = document.createElement("button");
       pick.type = "button"; pick.className = "pick";
       var name = document.createElement("b");
@@ -1547,114 +1663,81 @@ function paintDroneList(j) {
       meta.textContent = (row.up === false) ? "not answering" : (real ? (shortId(row.id) + " · " + row.ip) : ("port " + (row.port || 8080)));
       pick.appendChild(name); pick.appendChild(meta);
       pick.addEventListener("click", function(){ connectDrone(row); });
-      var gear = document.createElement("button");
-      gear.type = "button"; gear.className = "gear"; gear.textContent = "\u2699";
-      gear.setAttribute("aria-label", "Settings for " + (row.name || row.ip));
-      gear.addEventListener("click", function(){ openGear(row); });
-      line.appendChild(pick); line.appendChild(gear);
-      box.appendChild(line);
+      var days = document.createElement("div");
+      days.className = "flight-days";
+      block.appendChild(pick);
+      block.appendChild(days);
+      box.appendChild(block);
+      loadFlights(block, row);
+    });
+  } else if (due) {
+    Array.prototype.forEach.call(box.children, function(block){
+      var ip = block.getAttribute("data-ip");
+      var row = null;
+      rows.forEach(function(item){ if (item.ip === ip) row = item; });
+      if (row) loadFlights(block, row);
     });
   }
   Array.prototype.forEach.call(box.children, function(line){
-    line.querySelector(".pick").classList.toggle("on", !!(j.connected && line.getAttribute("data-ip") === j.host));
+    var pick = line.querySelector(".pick");
+    if (pick) pick.classList.toggle("on", !!(j.connected && line.getAttribute("data-ip") === j.host));
   });
 }
-var DET = [
-  {label:"Sky gate", cmd:"sky", options:[["on","ON"],["off","OFF"]], read:function(d){ return d.sky_gate ? "on" : "off"; }},
-  {label:"Follower", cmd:"follow", options:[["on","ON"],["off","OFF"]], read:function(d){ return d.follower ? "on" : "off"; }},
-  {label:"Camera", cmd:"cam", options:[["21","8 MP"],["30","30 FPS"],["60","60 FPS"]], read:function(d){ return String(d.cam_fps || ""); }},
-  {label:"Stabilization", cmd:"stabilization", options:[["on","ON"],["off","OFF"]], read:function(d){ return d.video_stabilization ? "on" : "off"; }},
-  {label:"Engine", cmd:"engine", options:[["640","640"],["960","960"]], read:function(d){ return d.engine == null ? "" : String(d.engine); }},
-  {label:"AI speed", cmd:"mode", options:[["SLOW","SLOW"],["MEDIUM","MEDIUM"],["FAST","FAST"],["MAX","MAX"]], read:function(d){ return d.mode || ""; }}
-];
-var FLT = [
-  {label:"Return altitude", name:"RTL_ALT", unit:"m", scale:100, min:0, max:120, step:1},
-  {label:"Return speed", name:"RTL_SPEED", unit:"m/s", scale:100, min:0, max:20, step:0.5},
-  {label:"Landing speed", name:"LAND_SPEED", unit:"m/s", scale:100, min:0.3, max:2, step:0.1}
-];
-function sendSetting(cmd, value) {
-  post("/api/setting", {cmd:cmd, value:value}).then(function(j){
-    var note = document.getElementById("gear-note");
-    if (!note) return;
-    note.textContent = (j && j.ok) ? "Sent to the Jetson." : ((j && j.error) || "Not sent.");
-  });
-}
-function openGear(row) {
-  gearId = row.id;
-  gearIp = row.ip;
-  if (!row.ip) return;
-  connectDrone(row);
-  document.getElementById("drawer-list").hidden = true;
-  document.getElementById("drawer-back").hidden = false;
-  document.getElementById("drawer-title").textContent = row.name || row.ip;
-  var gear = document.getElementById("drawer-gear");
-  gear.hidden = false;
-  gear.innerHTML = "";
-  var note = document.createElement("p");
-  note.id = "gear-note"; note.className = "gear-note";
-  note.textContent = "Detection stays on the Jetson. Flight numbers are written on the controller.";
-  gear.appendChild(note);
-  function block(title) {
-    var sec = document.createElement("div");
-    sec.className = "gear-block";
-    var h = document.createElement("h3");
-    h.textContent = title;
-    sec.appendChild(h);
-    gear.appendChild(sec);
-    return sec;
+function loadFlights(block, row) {
+  var days = block.querySelector(".flight-days");
+  if (!days || !row.ip || row.up === false) {
+    if (days) { days.innerHTML = ""; block.removeAttribute("data-flights"); }
+    return;
   }
-  var det = block("Detection");
-  DET.forEach(function(spec){
-    var line = document.createElement("div");
-    line.className = "gear-row";
-    var lab = document.createElement("span");
-    lab.textContent = spec.label;
-    var seg = document.createElement("div");
-    seg.className = "seg";
-    seg.setAttribute("data-cmd", spec.cmd);
-    spec.options.forEach(function(opt){
-      var b = document.createElement("button");
-      b.type = "button"; b.textContent = opt[1]; b.setAttribute("data-value", opt[0]);
-      b.addEventListener("click", function(){ sendSetting(spec.cmd, opt[0]); });
-      seg.appendChild(b);
+  var url = "/api/flights?ip=" + encodeURIComponent(row.ip) + "&port=" + encodeURIComponent(row.port || 8080);
+  fetch(url).then(function(r){ return r.json(); }).then(function(data){
+    if (!block.isConnected) return;
+    var sig = JSON.stringify((data && data.days) || []);
+    if (block.getAttribute("data-flights") === sig) return;
+    block.setAttribute("data-flights", sig);
+    paintFlightDays(days, row, data);
+  }).catch(function(){});
+}
+function paintFlightDays(box, row, data) {
+  box.innerHTML = "";
+  var days = (data && data.days) || [];
+  if (!days.length) {
+    var note = document.createElement("p");
+    note.className = "flight-empty";
+    note.textContent = "No flights yet.";
+    box.appendChild(note);
+    return;
+  }
+  days.forEach(function(day){
+    var dir = document.createElement("div");
+    dir.className = "flight-day";
+    var title = document.createElement("div");
+    title.className = "flight-day-name";
+    title.textContent = day.date + "/";
+    dir.appendChild(title);
+    (day.flights || []).forEach(function(flight){
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "flight-file";
+      button.textContent = flight.name;
+      button.addEventListener("click", function(){ openPlot(row, day.date, flight.name); });
+      dir.appendChild(button);
     });
-    line.appendChild(lab); line.appendChild(seg); det.appendChild(line);
-  });
-  var flt = block("Flight");
-  FLT.forEach(function(spec){
-    var line = document.createElement("div");
-    line.className = "gear-row";
-    var lab = document.createElement("span");
-    lab.textContent = spec.label + " (" + spec.unit + ")";
-    var input = document.createElement("input");
-    input.type = "number"; input.min = spec.min; input.max = spec.max; input.step = spec.step;
-    input.setAttribute("data-param", spec.name);
-    input.addEventListener("change", function(){
-      var shown = Number(input.value);
-      if (!isFinite(shown)) return;
-      sendSetting("param", spec.name + "=" + (shown * spec.scale));
-    });
-    line.appendChild(lab); line.appendChild(input); flt.appendChild(line);
+    box.appendChild(dir);
   });
 }
-function paintGear(j) {
-  if (!gearId) return;
-  var d = j.drone || {};
-  var mine = j.connected && j.host === gearIp;
-  DET.forEach(function(spec){
-    var seg = document.querySelector('#drawer-gear .seg[data-cmd="' + spec.cmd + '"]');
-    if (!seg) return;
-    var cur = mine ? spec.read(d) : "";
-    Array.prototype.forEach.call(seg.children, function(b){
-      b.classList.toggle("on", b.getAttribute("data-value") === cur);
-    });
-  });
-  var params = (d.mission && d.mission.fc_params) || {};
-  FLT.forEach(function(spec){
-    var input = document.querySelector('#drawer-gear input[data-param="' + spec.name + '"]');
-    if (!input || document.activeElement === input || !mine || params[spec.name] == null) return;
-    input.value = String(Math.round((params[spec.name] / spec.scale) * 10) / 10);
-  });
+function openPlot(row, day, name) {
+  var frame = document.getElementById("plot-frame");
+  document.getElementById("plot-name").textContent = day + "/" + name;
+  frame.src = "/api/flight/" + encodeURIComponent(day) + "/" + encodeURIComponent(name)
+    + "?ip=" + encodeURIComponent(row.ip) + "&port=" + encodeURIComponent(row.port || 8080);
+  document.getElementById("plot").hidden = false;
+  closeDrawer();
+}
+function closePlot() {
+  document.getElementById("plot").hidden = true;
+  document.getElementById("plot-frame").src = "about:blank";
+  document.getElementById("plot-name").textContent = "";
 }
 document.getElementById("go").addEventListener("click", function(){ post("/api/go").then(showErr); });
 document.getElementById("rtl").addEventListener("click", function(){ post("/api/rtl").then(showErr); });
@@ -1700,7 +1783,6 @@ function tick() {
     else if (j.host) { st.textContent = "lost"; st.className = "bad"; }
     else { st.textContent = "no drone"; st.className = "warn"; }
     paintDroneList(j);
-    paintGear(j);
     var d = j.drone || {}, m = d.mission || {}, tgt = (m.target || {});
     var who = document.getElementById("who");
     var net = j.network || "this network";
