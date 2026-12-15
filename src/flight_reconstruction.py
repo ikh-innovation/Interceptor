@@ -44,7 +44,10 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "flight_reconstruction"
 _STAMP = re.compile(r"^control_(\d{4})(\d{2})(\d{2})_(\d{6})\.csv$")
-HTML_VERSION = "4"
+HTML_VERSION = "5"
+CAM_TILT_DEG = 15.0
+H_FOV_DEG = 62.2
+V_FOV_DEG = 48.8
 _DAY_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EARTH_R = 6378137.0
 FRAME_W, FRAME_H = 640, 480
@@ -235,6 +238,7 @@ def _fill_motion(points):
             points[0]["speed"] = points[1].get("speed")
         if points[0].get("climb") is None:
             points[0]["climb"] = points[1].get("climb")
+    _fill_aim(points)
 
 
 def _track_velocity(points, index, window=0.4):
@@ -257,6 +261,60 @@ def _track_velocity(points, index, window=0.4):
         return None, None
     return ((points[hi]["n"] - points[lo]["n"]) / dt,
             (points[hi]["e"] - points[lo]["e"]) / dt)
+
+
+def _aim_at_box(point):
+    """Unit north, east, and up from the aircraft toward the box.
+
+    The camera is fixed 15° above the nose. ex and ey are pixels from
+    the center, ey positive down. A box above the center points up.
+    A box to the right of center points to the right of the nose.
+    """
+    if not point.get("box"):
+        return None
+    fw = point.get("fw") or 0
+    fh = point.get("fh") or 0
+    if fw <= 0 or fh <= 0:
+        return None
+    nx = max(-1.0, min(1.0, 2.0 * point["ex"] / float(fw)))
+    ny = max(-1.0, min(1.0, 2.0 * point["ey"] / float(fh)))
+    az = math.atan(nx * math.tan(math.radians(H_FOV_DEG) / 2.0))
+    el = -math.atan(ny * math.tan(math.radians(V_FOV_DEG) / 2.0))
+    tilt = math.radians(CAM_TILT_DEG)
+    cx = math.cos(el) * math.cos(az)
+    cy = math.cos(el) * math.sin(az)
+    cz = -math.sin(el)
+    bx = math.cos(tilt) * cx + math.sin(tilt) * cz
+    by = cy
+    bz = -math.sin(tilt) * cx + math.cos(tilt) * cz
+    roll = math.radians(point.get("roll") or 0.0)
+    pitch = math.radians(point.get("pitch") or 0.0)
+    yaw = math.radians(point.get("yaw") or 0.0)
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cyaw, syaw = math.cos(yaw), math.sin(yaw)
+    x1 = bx
+    y1 = by * cr - bz * sr
+    z1 = by * sr + bz * cr
+    x2 = x1 * cp + z1 * sp
+    y2 = y1
+    z2 = -x1 * sp + z1 * cp
+    north = x2 * cyaw - y2 * syaw
+    east = x2 * syaw + y2 * cyaw
+    up = -z2
+    span = math.sqrt(north * north + east * east + up * up)
+    if span < 1e-9:
+        return None
+    return north / span, east / span, up / span
+
+
+def _fill_aim(points):
+    for point in points:
+        aim = _aim_at_box(point)
+        if aim is None:
+            point["aim_n"] = point["aim_e"] = point["aim_u"] = None
+        else:
+            point["aim_n"], point["aim_e"], point["aim_u"] = aim
 
 
 def write_frame(point, path):
@@ -408,14 +466,15 @@ def write_png(points, path, title):
     for p in points[::step]:
         if (p.get("mode") or "") == "ACRO":
             continue
-        vn = p.get("vn") or 0.0
-        ve = p.get("ve") or 0.0
-        up = p.get("climb") or 0.0
-        sp = math.sqrt(vn * vn + ve * ve + up * up)
-        if sp < 0.3:
+        vn = p.get("aim_n")
+        ve = p.get("aim_e")
+        up = p.get("aim_u")
+        if vn is None or ve is None or up is None:
             continue
-        length = min(sp * (nose / 8.0), nose * 1.8)
-        k = length / sp
+        sp = math.sqrt(vn * vn + ve * ve + up * up)
+        if sp < 1e-6:
+            continue
+        k = nose / sp
         vxs.append(p["e"])
         vys.append(p["n"])
         vzs.append(p["alt"])
@@ -459,7 +518,7 @@ def write_png(points, path, title):
     thr_text = "throttle n/a" if thr is None else "throttle %.2f–%.2f" % thr
     ax.set_title(
         "%s\nroll swing %.0f°   pitch swing %.0f°   yaw swing %.0f°   %s\n"
-        "%d boxes. Numbers 1, 2, 3… are each second. Green start. Red had a box. Yellow is the pilot in ACRO. Black arrows are the nose. Teal arrows are the velocity, and they stop on the yellow part."
+        "%d boxes. Numbers 1, 2, 3… are each second. Green start. Red had a box. Yellow is the pilot in ACRO. Black arrows are the nose. Teal arrows point at the box, and they stop on the yellow part."
         % (title, info["roll"], info["pitch"], info["yaw"], thr_text,
            info["boxes"]),
         fontsize=9)
@@ -497,6 +556,9 @@ def write_html(points, directory, title, name="trajectory.html"):
             climb=None if p.get("climb") is None else round(p["climb"], 2),
             vn=None if p.get("vn") is None else round(p["vn"], 2),
             ve=None if p.get("ve") is None else round(p["ve"], 2),
+            aim_n=None if p.get("aim_n") is None else round(p["aim_n"], 3),
+            aim_e=None if p.get("aim_e") is None else round(p["aim_e"], 3),
+            aim_u=None if p.get("aim_u") is None else round(p["aim_u"], 3),
             fix=None if p.get("fix") is None else int(p["fix"]),
             sats=None if p.get("sats") is None else int(p["sats"]),
             battery_v=None if p.get("battery_v") is None else round(p["battery_v"], 2),
@@ -563,7 +625,7 @@ HTML = """<!DOCTYPE html>
      <span class="swatch" style="background:#c0392b"></span>box
      <span class="swatch" style="background:#E6B000"></span>pilot in ACRO</p>
   <p><span class="swatch" style="background:#111"></span>nose
-     <span class="swatch" style="background:#0e7490"></span>velocity, not on the yellow part</p>
+     <span class="swatch" style="background:#0e7490"></span>toward the box, not on the yellow part</p>
   <p>Roll __ROLL__°. Pitch __PITCH__°. Yaw __YAW__°. __BOXES__ boxes.</p>
   <p class="readout" id="readout"></p>
   <p><button id="prev" type="button">Previous box</button><button id="next" type="button">Next box</button></p>
@@ -694,10 +756,10 @@ function draw() {
   }
   function drawVel(p, width) {
     if ((p.mode || "") === "ACRO") return;
-    const vn = p.vn || 0, ve = p.ve || 0, up = p.climb || 0;
-    const sp = Math.hypot(vn, ve, up);
-    if (sp < 0.3) return;
-    const len = Math.min(sp * (noseM / 8), noseM * 1.8);
+    if (p.aim_n == null) return;
+    const vn = p.aim_n, ve = p.aim_e, up = p.aim_u;
+    const sp = Math.hypot(vn, ve, up) || 1;
+    const len = noseM;
     const k = len / sp;
     const tip = projectENU(p.e + ve * k, p.n + vn * k, p.alt + up * k);
     const base = project(p);
@@ -817,9 +879,10 @@ function show(i) {
   const speed = p.speed == null ? "" : (p.speed.toFixed(1) + " m/s");
   const climb = p.climb == null ? "" : ((p.climb >= 0 ? "+" : "") + p.climb.toFixed(1) + " m/s climb");
   const signed = (v) => (v >= 0 ? "+" : "") + v.toFixed(1);
-  const velocity = (p.vn == null && p.ve == null) ? ""
-    : ("velocity N " + signed(p.vn || 0) + "  E " + signed(p.ve || 0)
-       + "  up " + signed(p.climb || 0) + " m/s");
+  const aimText = (v) => (v >= 0 ? "+" : "") + v.toFixed(2);
+  const velocity = (p.aim_n == null) ? ""
+    : ("toward the box  N " + aimText(p.aim_n) + "  E " + aimText(p.aim_e)
+       + "  up " + aimText(p.aim_u));
   cardnote.textContent = (p.mode ? p.mode + "\\n" : "")
     + (p.phase ? p.phase + "\\n" : "")
     + (gps ? gps + "\\n" : "")

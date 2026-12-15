@@ -426,6 +426,28 @@ class PlannerHttpTests(unittest.TestCase):
 
 
 class FlightPublishTests(unittest.TestCase):
+    def test_the_arrow_points_at_the_box(self):
+        import flight_reconstruction as fr
+
+        level = dict(box=True, ex=0.0, ey=0.0, fw=640, fh=640,
+                     roll=0.0, pitch=0.0, yaw=0.0)
+        north, east, up = fr._aim_at_box(level)
+        self.assertGreater(north, 0.9)
+        self.assertAlmostEqual(east, 0.0, places=2)
+        self.assertAlmostEqual(up, math.sin(math.radians(15.0)), places=2)
+        above = dict(level, ey=-200.0)
+        _n, _e, higher = fr._aim_at_box(above)
+        self.assertGreater(higher, up)
+        right = dict(level, ex=200.0)
+        _n, eastward, _u = fr._aim_at_box(right)
+        self.assertGreater(eastward, 0.2)
+        facing_east = dict(level, yaw=90.0)
+        north_e, east_e, up_e = fr._aim_at_box(facing_east)
+        self.assertAlmostEqual(north_e, 0.0, places=2)
+        self.assertGreater(east_e, 0.9)
+        self.assertAlmostEqual(up_e, up, places=2)
+        self.assertIsNone(fr._aim_at_box(dict(level, box=False)))
+
     def test_second_numbers_match_the_slow_scan(self):
         import flight_reconstruction as fr
         points = [{"t": t} for t in (0.0, 0.4, 0.6, 1.2, 2.0, 2.05, 3.4)]
@@ -478,8 +500,9 @@ class FlightPublishTests(unittest.TestCase):
             self.assertIn('"mode": "ACRO"', page)
             self.assertIn("#0e7490", page)
             self.assertIn('"vn":', page)
+            self.assertIn("p.aim_n", page)
             self.assertIn('if ((p.mode || "") === "ACRO") return;', page)
-            self.assertIn("not on the yellow part", page)
+            self.assertIn("toward the box, not on the yellow part", page)
             self.assertFalse(os.path.isdir(os.path.join(out, "2026-12-14", "frames")))
             written = os.path.getmtime(page_path)
             second = fr.publish_all(logs, out)
