@@ -1592,7 +1592,7 @@ function paintDraft() {
   }
 }
 function toolHint() {
-  hint(tool === "point" ? "Click a point in the search area" :
+  hint(tool === "point" ? "Click a point, then click again to aim the nose" :
        tool === "line" ? "Click the search path" :
        tool === "circle" ? "Click the centre of the search area, then the edge" :
        tool === "fence" ? "Click the fence corners" : "");
@@ -1654,12 +1654,23 @@ document.getElementById("cache").addEventListener("click", function(){
 map.on("click", function(e){
   if (!tool) return;
   if (tool === "point") {
-    if (draft.length === 1) return;
+    if (draft.length === 1) {
+      var aim = headingOf(draft[0], e.latlng);
+      if (aim == null) {
+        hint("Click farther from the point to aim the nose.");
+        return;
+      }
+      pointHeading = aim;
+      paintDraft();
+      showAsk(lookAsk(pointHeading));
+      hint("Click again to fix the arrow, or press Yes.");
+      return;
+    }
     draft = [e.latlng];
     pointHeading = 0;
     paintDraft();
     showAsk(lookAsk(pointHeading));
-    hint("Move the cursor to aim the nose.");
+    hint("Click again to aim the nose.");
     return;
   }
   if (tool === "circle") {

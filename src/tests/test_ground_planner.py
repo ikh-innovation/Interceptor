@@ -370,6 +370,8 @@ class PlannerHttpTests(unittest.TestCase):
         self.assertIn(">X<", page)
         self.assertIn("flight-days", page)
         self.assertIn("from this point?", page)
+        self.assertIn("Click again to aim the nose.", page)
+        self.assertIn("Click again to fix the arrow, or press Yes.", page)
         self.assertNotIn("drawer-gear", page)
         self.assertNotIn("Settings for", page)
         with urllib.request.urlopen(self.base + "/logo.svg", timeout=2) as logo:
