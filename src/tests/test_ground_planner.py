@@ -448,6 +448,32 @@ class FlightPublishTests(unittest.TestCase):
         self.assertAlmostEqual(up_e, up, places=2)
         self.assertIsNone(fr._aim_at_box(dict(level, box=False)))
 
+    def test_a_high_box_commands_more_speed_than_a_centered_one(self):
+        import flight_reconstruction as fr
+
+        def rows(ey):
+            out = []
+            for i in range(30):
+                out.append(dict(
+                    t=i * 0.05, box=True, ex=0.0, ey=ey, fw=640, fh=640,
+                    bw=20.0, bh=20.0, roll=0.0, pitch=0.0, yaw=0.0,
+                    mode="GUIDED", vn=0.0, ve=0.0, climb=0.0))
+            return out
+
+        high = rows(-180.0)
+        level = rows(0.0)
+        fr._fill_command(high)
+        fr._fill_command(level)
+        self.assertGreater(high[-1]["cmd"], 4.0)
+        self.assertLess(level[-1]["cmd"], 0.5)
+        self.assertGreater(high[-1]["cmd"], level[-1]["cmd"] + 1.0)
+        chasing = rows(0.0)
+        chasing.extend(rows(0.0))
+        for i, point in enumerate(chasing):
+            point["t"] = i * 0.05
+        fr._fill_command(chasing)
+        self.assertGreater(chasing[-1]["cmd"], 15.0)
+
     def test_second_numbers_match_the_slow_scan(self):
         import flight_reconstruction as fr
         points = [{"t": t} for t in (0.0, 0.4, 0.6, 1.2, 2.0, 2.05, 3.4)]
@@ -505,6 +531,8 @@ class FlightPublishTests(unittest.TestCase):
             self.assertIn("if (over) drawVel(FLIGHT[selected], 2.6);", page)
             self.assertNotIn("noseStep", page)
             self.assertIn("on the point under the cursor", page)
+            self.assertIn("Longer is a faster command", page)
+            self.assertIn("p.cmd", page)
             self.assertIn("Not on the yellow part", page)
             self.assertFalse(os.path.isdir(os.path.join(out, "2026-12-14", "frames")))
             written = os.path.getmtime(page_path)

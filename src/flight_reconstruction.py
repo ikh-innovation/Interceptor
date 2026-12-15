@@ -44,7 +44,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "flight_reconstruction"
 _STAMP = re.compile(r"^control_(\d{4})(\d{2})(\d{2})_(\d{6})\.csv$")
-HTML_VERSION = "6"
+HTML_VERSION = "7"
 CAM_TILT_DEG = 15.0
 H_FOV_DEG = 62.2
 V_FOV_DEG = 48.8
@@ -239,6 +239,7 @@ def _fill_motion(points):
         if points[0].get("climb") is None:
             points[0]["climb"] = points[1].get("climb")
     _fill_aim(points)
+    _fill_command(points)
 
 
 def _track_velocity(points, index, window=0.4):
@@ -315,6 +316,110 @@ def _fill_aim(points):
             point["aim_n"] = point["aim_e"] = point["aim_u"] = None
         else:
             point["aim_n"], point["aim_e"], point["aim_u"] = aim
+
+
+def _fill_command(points):
+    """Speed of the velocity the current guidance sends, in m/s.
+
+    Auto-engage is on: the lock centers, then the chase runs along the nose.
+    Old logs did not store that velocity, so each row is played through the
+    same command the Jetson sends now. The arrow length is this speed.
+    """
+    from wifi_target import VISUAL_LOST_S, WifiTarget
+
+    class Board:
+        def __init__(self):
+            self.vn = self.ve = self.vd = 0.0
+            self.yaw = self.pitch = self.roll = 0.0
+            self.cmd = None
+            self.params = {}
+
+        def telemetry(self):
+            return dict(vn=self.vn, ve=self.ve, vd=self.vd, rel_alt=40.0)
+
+        def position(self):
+            return (37.9, 23.7)
+
+        def attitude(self):
+            return dict(yaw=math.radians(self.yaw),
+                        pitch=math.radians(self.pitch),
+                        roll=math.radians(self.roll))
+
+        def guided_velocity(self, vn, ve, vd, yaw_deg=None):
+            self.cmd = (float(vn), float(ve), float(vd))
+
+        def set_param(self, key, value):
+            self.params[key] = value
+            return True
+
+    board = Board()
+    guide = WifiTarget()
+    guide.b = board
+    guide.set_auto_engage("on")
+    guide.state = "FOLLOWING"
+    seen = None
+    for point in points:
+        point["cmd"] = None
+        guide.now = float(point["t"])
+        board.yaw = point.get("yaw") or 0.0
+        board.pitch = point.get("pitch") or 0.0
+        board.roll = point.get("roll") or 0.0
+        if point.get("vn") is not None and point.get("ve") is not None:
+            board.vn = float(point["vn"])
+            board.ve = float(point["ve"])
+            board.vd = -float(point.get("climb") or 0.0)
+        acro = (point.get("mode") or "") == "ACRO"
+        lost = (seen is None or guide.now - seen >= VISUAL_LOST_S)
+        if acro or not point.get("box"):
+            if guide._lock_since is not None and (acro or lost):
+                guide._leave_visual()
+                guide.state = "FOLLOWING"
+            continue
+        seen = guide.now
+        board.cmd = None
+        guide.set_sight(point["ex"], point["ey"], point.get("fw") or 640,
+                        point.get("fh") or 640, point.get("bw") or 0.0,
+                        point.get("bh") or 0.0, t=guide.now)
+        guide._guide_visual()
+        point["cmd"] = _command_speed(guide, point)
+
+
+def _command_speed(guide, point):
+    """How fast the current command wants the controller to fly, in m/s.
+
+    The packet itself only steps a little off the speed the aircraft already
+    has. The arrow uses the speed that step is steering toward: no forward
+    speed during the lock, then the chase, plus the climb or descent that
+    centers the box.
+    """
+    from wifi_target import CAM_TILT_DEG, HIT_MPS_DEFAULT
+
+    sight = guide._sight_now()
+    if sight is None:
+        return None
+    _az, el_cam, _bw, _fw = guide._angles(sight)
+    cmd_az = 0.0 if guide._az_f is None else guide._az_f
+    cmd_el = 0.0 if guide._el_f is None else guide._el_f
+    v_max = guide._hit_mps or HIT_MPS_DEFAULT
+    chase = guide.state == "ENGAGE" and guide._chase_since is not None
+    if chase:
+        ramp = max(0.0, min(1.0, (guide.now - guide._chase_since) / 0.6))
+        az_k = max(0.0, 1.0 - abs(cmd_az) / math.radians(28.0))
+        excess = max(0.0, abs(cmd_el) - math.radians(12.0))
+        el_k = max(0.2, 1.0 - excess / math.radians(22.0))
+        forward = v_max * az_k * el_k * ramp
+        vd_cap = min(8.0, v_max)
+    else:
+        forward = 0.0
+        vd_cap = 6.0
+    vd = -max(-vd_cap, min(vd_cap, cmd_el * (vd_cap / math.radians(8.0))))
+    pitch = math.radians(point.get("pitch") or 0.0)
+    if chase and abs(el_cam) < math.radians(8.0) and forward > 0.0:
+        rel = max(-math.radians(35.0), min(math.radians(35.0),
+                                            pitch + math.radians(CAM_TILT_DEG)))
+        vd -= forward * math.tan(rel)
+        vd = max(-vd_cap, min(vd_cap, vd))
+    return math.hypot(forward, vd)
 
 
 def write_frame(point, path):
@@ -523,6 +628,7 @@ def write_html(points, directory, title, name="trajectory.html"):
             aim_n=None if p.get("aim_n") is None else round(p["aim_n"], 3),
             aim_e=None if p.get("aim_e") is None else round(p["aim_e"], 3),
             aim_u=None if p.get("aim_u") is None else round(p["aim_u"], 3),
+            cmd=None if p.get("cmd") is None else round(p["cmd"], 2),
             fix=None if p.get("fix") is None else int(p["fix"]),
             sats=None if p.get("sats") is None else int(p["sats"]),
             battery_v=None if p.get("battery_v") is None else round(p["battery_v"], 2),
@@ -588,7 +694,7 @@ HTML = """<!DOCTYPE html>
   <p><span class="swatch" style="background:#2a6ec8"></span>throttle
      <span class="swatch" style="background:#c0392b"></span>box
      <span class="swatch" style="background:#E6B000"></span>pilot in ACRO</p>
-  <p><span class="swatch" style="background:#0e7490"></span>toward the box, on the point under the cursor. Not on the yellow part.</p>
+  <p><span class="swatch" style="background:#0e7490"></span>toward the box, on the point under the cursor. Longer is a faster command. Not on the yellow part.</p>
   <p>Roll __ROLL__°. Pitch __PITCH__°. Yaw __YAW__°. __BOXES__ boxes.</p>
   <p class="readout" id="readout"></p>
   <p><button id="prev" type="button">Previous box</button><button id="next" type="button">Next box</button></p>
@@ -694,10 +800,10 @@ function draw() {
   strokeFarFirst(path);
   function drawVel(p, width) {
     if ((p.mode || "") === "ACRO") return;
-    if (p.aim_n == null) return;
+    if (p.aim_n == null || p.cmd == null || p.cmd < 0.3) return;
     const vn = p.aim_n, ve = p.aim_e, up = p.aim_u;
     const sp = Math.hypot(vn, ve, up) || 1;
-    const len = noseM;
+    const len = Math.min(p.cmd * (noseM / 8), noseM * 4.5);
     const k = len / sp;
     const tip = projectENU(p.e + ve * k, p.n + vn * k, p.alt + up * k);
     const base = project(p);
@@ -821,7 +927,8 @@ function show(i) {
   const aimText = (v) => (v >= 0 ? "+" : "") + v.toFixed(2);
   const velocity = (p.aim_n == null) ? ""
     : ("toward the box  N " + aimText(p.aim_n) + "  E " + aimText(p.aim_e)
-       + "  up " + aimText(p.aim_u));
+       + "  up " + aimText(p.aim_u)
+       + (p.cmd == null ? "" : "   command " + p.cmd.toFixed(1) + " m/s"));
   cardnote.textContent = (p.mode ? p.mode + "\\n" : "")
     + (p.phase ? p.phase + "\\n" : "")
     + (gps ? gps + "\\n" : "")
