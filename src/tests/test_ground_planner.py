@@ -473,6 +473,8 @@ class FlightPublishTests(unittest.TestCase):
                 page = handle.read()
             self.assertIn("#E6B000", page)
             self.assertIn('"mode": "ACRO"', page)
+            self.assertIn("#0e7490", page)
+            self.assertIn('"vn":', page)
             self.assertFalse(os.path.isdir(os.path.join(out, "2026-12-14", "frames")))
             written = os.path.getmtime(page_path)
             second = fr.publish_all(logs, out)

@@ -44,7 +44,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "flight_reconstruction"
 _STAMP = re.compile(r"^control_(\d{4})(\d{2})(\d{2})_(\d{6})\.csv$")
-HTML_VERSION = "2"
+HTML_VERSION = "3"
 _DAY_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EARTH_R = 6378137.0
 FRAME_W, FRAME_H = 640, 480
@@ -222,11 +222,41 @@ def _fill_motion(points):
             point["speed"] = math.hypot(point["n"] - prev["n"], point["e"] - prev["e"]) / dt
         if point.get("climb") is None:
             point["climb"] = (point["alt"] - prev["alt"]) / dt
+    for i, point in enumerate(points):
+        if point.get("vn") is not None and point.get("ve") is not None:
+            continue
+        vn, ve = _track_velocity(points, i)
+        if vn is None:
+            continue
+        point["vn"] = vn
+        point["ve"] = ve
     if len(points) > 1:
         if points[0].get("speed") is None:
             points[0]["speed"] = points[1].get("speed")
         if points[0].get("climb") is None:
             points[0]["climb"] = points[1].get("climb")
+
+
+def _track_velocity(points, index, window=0.4):
+    """North and east speed from the track, averaged over a short window.
+
+    One control row is 20 ms. A single step is mostly GPS noise.
+    """
+    t = points[index]["t"]
+    lo = index
+    while lo > 0 and t - points[lo - 1]["t"] <= window * 0.5:
+        lo -= 1
+    hi = index
+    while hi + 1 < len(points) and points[hi + 1]["t"] - t <= window * 0.5:
+        hi += 1
+    if hi == lo and index + 1 < len(points):
+        hi = index + 1
+        lo = index
+    dt = points[hi]["t"] - points[lo]["t"]
+    if dt <= 1e-3:
+        return None, None
+    return ((points[hi]["n"] - points[lo]["n"]) / dt,
+            (points[hi]["e"] - points[lo]["e"]) / dt)
 
 
 def write_frame(point, path):
@@ -374,6 +404,25 @@ def write_png(points, path, title):
         ws.append(0.0)
     ax.quiver(xs, ys, zs, us, vs, ws, color="#111111",
               arrow_length_ratio=0.35, linewidth=1.1, normalize=False)
+    vxs, vys, vzs, vus, vvs, vws = [], [], [], [], [], []
+    for p in points[::step]:
+        vn = p.get("vn") or 0.0
+        ve = p.get("ve") or 0.0
+        up = p.get("climb") or 0.0
+        sp = math.sqrt(vn * vn + ve * ve + up * up)
+        if sp < 0.3:
+            continue
+        length = min(sp * (nose / 8.0), nose * 1.8)
+        k = length / sp
+        vxs.append(p["e"])
+        vys.append(p["n"])
+        vzs.append(p["alt"])
+        vus.append(ve * k)
+        vvs.append(vn * k)
+        vws.append(up * k)
+    if vxs:
+        ax.quiver(vxs, vys, vzs, vus, vvs, vws, color="#0e7490",
+                  arrow_length_ratio=0.35, linewidth=1.2, normalize=False)
     ax.scatter([east[0]], [north[0]], [alt[0]], c="#1e8e3e", s=40, depthshade=False)
     ax.scatter([east[-1]], [north[-1]], [alt[-1]], c="#1c2833", s=40, depthshade=False)
     all_alt = alt
@@ -408,7 +457,7 @@ def write_png(points, path, title):
     thr_text = "throttle n/a" if thr is None else "throttle %.2f–%.2f" % thr
     ax.set_title(
         "%s\nroll swing %.0f°   pitch swing %.0f°   yaw swing %.0f°   %s\n"
-        "%d boxes. Numbers 1, 2, 3… are each second. Green start. Red had a box. Yellow is the pilot in ACRO. Arrows are the nose."
+        "%d boxes. Numbers 1, 2, 3… are each second. Green start. Red had a box. Yellow is the pilot in ACRO. Black arrows are the nose. Teal arrows are the velocity."
         % (title, info["roll"], info["pitch"], info["yaw"], thr_text,
            info["boxes"]),
         fontsize=9)
@@ -444,6 +493,8 @@ def write_html(points, directory, title, name="trajectory.html"):
             lon=None if p.get("lon") is None else round(p["lon"], 7),
             speed=None if p.get("speed") is None else round(p["speed"], 2),
             climb=None if p.get("climb") is None else round(p["climb"], 2),
+            vn=None if p.get("vn") is None else round(p["vn"], 2),
+            ve=None if p.get("ve") is None else round(p["ve"], 2),
             fix=None if p.get("fix") is None else int(p["fix"]),
             sats=None if p.get("sats") is None else int(p["sats"]),
             battery_v=None if p.get("battery_v") is None else round(p["battery_v"], 2),
@@ -509,6 +560,8 @@ HTML = """<!DOCTYPE html>
   <p><span class="swatch" style="background:#2a6ec8"></span>throttle
      <span class="swatch" style="background:#c0392b"></span>box
      <span class="swatch" style="background:#E6B000"></span>pilot in ACRO</p>
+  <p><span class="swatch" style="background:#111"></span>nose
+     <span class="swatch" style="background:#0e7490"></span>velocity</p>
   <p>Roll __ROLL__°. Pitch __PITCH__°. Yaw __YAW__°. __BOXES__ boxes.</p>
   <p class="readout" id="readout"></p>
   <p><button id="prev" type="button">Previous box</button><button id="next" type="button">Next box</button></p>
@@ -637,6 +690,35 @@ function draw() {
     ctx.closePath();
     ctx.fill();
   }
+  function drawVel(p, width) {
+    const vn = p.vn || 0, ve = p.ve || 0, up = p.climb || 0;
+    const sp = Math.hypot(vn, ve, up);
+    if (sp < 0.3) return;
+    const len = Math.min(sp * (noseM / 8), noseM * 1.8);
+    const k = len / sp;
+    const tip = projectENU(p.e + ve * k, p.n + vn * k, p.alt + up * k);
+    const base = project(p);
+    ctx.strokeStyle = "#0e7490";
+    ctx.fillStyle = "#0e7490";
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(base[0], base[1]);
+    ctx.lineTo(tip[0], tip[1]);
+    ctx.stroke();
+    const dx = tip[0] - base[0], dy = tip[1] - base[1];
+    const sl = Math.hypot(dx, dy) || 1;
+    const ux = dx / sl, uy = dy / sl;
+    const head = Math.max(7, Math.min(13, sl * 0.45));
+    const px = -uy, py = ux;
+    ctx.beginPath();
+    ctx.moveTo(tip[0], tip[1]);
+    ctx.lineTo(tip[0] - ux * head + px * head * 0.42, tip[1] - uy * head + py * head * 0.42);
+    ctx.lineTo(tip[0] - ux * head - px * head * 0.42, tip[1] - uy * head - py * head * 0.42);
+    ctx.closePath();
+    ctx.fill();
+  }
+  for (let i = 0; i < FLIGHT.length; i += noseStep) drawVel(FLIGHT[i], 1.6);
+  drawVel(FLIGHT[selected], 2.6);
   ctx.fillStyle = "#111";
   FLIGHT.forEach(p => {
     if (p.label == null) return;
@@ -731,13 +813,18 @@ function show(i) {
   const gps = (p.lat == null || p.lon == null) ? "" : (p.lat.toFixed(7) + ", " + p.lon.toFixed(7));
   const speed = p.speed == null ? "" : (p.speed.toFixed(1) + " m/s");
   const climb = p.climb == null ? "" : ((p.climb >= 0 ? "+" : "") + p.climb.toFixed(1) + " m/s climb");
+  const signed = (v) => (v >= 0 ? "+" : "") + v.toFixed(1);
+  const velocity = (p.vn == null && p.ve == null) ? ""
+    : ("velocity N " + signed(p.vn || 0) + "  E " + signed(p.ve || 0)
+       + "  up " + signed(p.climb || 0) + " m/s");
   cardnote.textContent = (p.mode ? p.mode + "\\n" : "")
     + (p.phase ? p.phase + "\\n" : "")
     + (gps ? gps + "\\n" : "")
     + where + "\\n"
     + "t " + p.t.toFixed(2) + " s"
     + (speed ? "   " + speed : "")
-    + (climb ? "\\n" + climb : "");
+    + (climb ? "\\n" + climb : "")
+    + (velocity ? "\\n" + velocity : "");
   const lines = [];
   if (name) lines.push(name);
   if (p.mode) lines.push(p.mode);
@@ -749,6 +836,7 @@ function show(i) {
   }
   lines.push("north " + p.n.toFixed(1) + " m   east " + p.e.toFixed(1) + " m   alt " + p.alt.toFixed(1) + " m");
   if (speed || climb) lines.push([speed, climb].filter(Boolean).join("   "));
+  if (velocity) lines.push(velocity);
   lines.push("roll " + p.roll.toFixed(1) + "°   pitch " + p.pitch.toFixed(1) + "°   yaw " + p.yaw.toFixed(1) + "°");
   lines.push("throttle " + thr);
   if (p.battery_v != null) lines.push("battery " + p.battery_v.toFixed(2) + " V" + (p.battery_pct == null ? "" : "   " + p.battery_pct.toFixed(0) + "%"));
