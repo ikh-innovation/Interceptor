@@ -44,7 +44,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "flight_reconstruction"
 _STAMP = re.compile(r"^control_(\d{4})(\d{2})(\d{2})_(\d{6})\.csv$")
-HTML_VERSION = "5"
+HTML_VERSION = "6"
 CAM_TILT_DEG = 15.0
 H_FOV_DEG = 62.2
 V_FOV_DEG = 48.8
@@ -435,8 +435,6 @@ def write_png(points, path, title):
     north = [p["n"] for p in points]
     alt = [p["alt"] for p in points]
     throttles = [0.0 if p["throttle"] is None else p["throttle"] for p in points]
-    span_h = max(max(east) - min(east), max(north) - min(north), 1.0)
-    nose = max(1.5, span_h * 0.045)
     fig = plt.figure(figsize=(8.2, 6.4))
     ax = fig.add_subplot(111, projection="3d")
     norm = Normalize(vmin=min(throttles), vmax=max(max(throttles), min(throttles) + 0.05))
@@ -450,40 +448,6 @@ def write_png(points, path, title):
         else:
             hue, lw = Blues(0.35 + 0.6 * norm(throttles[i])), 2.2
         ax.plot(east[i:i + 2], north[i:i + 2], alt[i:i + 2], color=hue, lw=lw)
-    step = max(1, len(points) // 18)
-    xs, ys, zs, us, vs, ws = [], [], [], [], [], []
-    for p in points[::step]:
-        yaw = math.radians(p["yaw"])
-        xs.append(p["e"])
-        ys.append(p["n"])
-        zs.append(p["alt"])
-        us.append(nose * math.sin(yaw))
-        vs.append(nose * math.cos(yaw))
-        ws.append(0.0)
-    ax.quiver(xs, ys, zs, us, vs, ws, color="#111111",
-              arrow_length_ratio=0.35, linewidth=1.1, normalize=False)
-    vxs, vys, vzs, vus, vvs, vws = [], [], [], [], [], []
-    for p in points[::step]:
-        if (p.get("mode") or "") == "ACRO":
-            continue
-        vn = p.get("aim_n")
-        ve = p.get("aim_e")
-        up = p.get("aim_u")
-        if vn is None or ve is None or up is None:
-            continue
-        sp = math.sqrt(vn * vn + ve * ve + up * up)
-        if sp < 1e-6:
-            continue
-        k = nose / sp
-        vxs.append(p["e"])
-        vys.append(p["n"])
-        vzs.append(p["alt"])
-        vus.append(ve * k)
-        vvs.append(vn * k)
-        vws.append(up * k)
-    if vxs:
-        ax.quiver(vxs, vys, vzs, vus, vvs, vws, color="#0e7490",
-                  arrow_length_ratio=0.35, linewidth=1.2, normalize=False)
     ax.scatter([east[0]], [north[0]], [alt[0]], c="#1e8e3e", s=40, depthshade=False)
     ax.scatter([east[-1]], [north[-1]], [alt[-1]], c="#1c2833", s=40, depthshade=False)
     all_alt = alt
@@ -518,7 +482,7 @@ def write_png(points, path, title):
     thr_text = "throttle n/a" if thr is None else "throttle %.2f–%.2f" % thr
     ax.set_title(
         "%s\nroll swing %.0f°   pitch swing %.0f°   yaw swing %.0f°   %s\n"
-        "%d boxes. Numbers 1, 2, 3… are each second. Green start. Red had a box. Yellow is the pilot in ACRO. Black arrows are the nose. Teal arrows point at the box, and they stop on the yellow part."
+        "%d boxes. Numbers 1, 2, 3… are each second. Green start. Red had a box. Yellow is the pilot in ACRO."
         % (title, info["roll"], info["pitch"], info["yaw"], thr_text,
            info["boxes"]),
         fontsize=9)
@@ -624,8 +588,7 @@ HTML = """<!DOCTYPE html>
   <p><span class="swatch" style="background:#2a6ec8"></span>throttle
      <span class="swatch" style="background:#c0392b"></span>box
      <span class="swatch" style="background:#E6B000"></span>pilot in ACRO</p>
-  <p><span class="swatch" style="background:#111"></span>nose
-     <span class="swatch" style="background:#0e7490"></span>toward the box, not on the yellow part</p>
+  <p><span class="swatch" style="background:#0e7490"></span>toward the box, on the point under the cursor. Not on the yellow part.</p>
   <p>Roll __ROLL__°. Pitch __PITCH__°. Yaw __YAW__°. __BOXES__ boxes.</p>
   <p class="readout" id="readout"></p>
   <p><button id="prev" type="button">Previous box</button><button id="next" type="button">Next box</button></p>
@@ -638,7 +601,7 @@ const cardtile = document.getElementById("cardimg");
 const cardtag = document.getElementById("cardtag");
 const cardnote = document.getElementById("cardnote");
 const readout = document.getElementById("readout");
-let camYaw = 0.9, camPitch = 0.62, dist = 1.2, selected = 0, noseM = 2;
+let camYaw = 0.9, camPitch = 0.62, dist = 1.2, selected = 0, noseM = 2, over = false;
 let cx0 = 0, cy0 = 0, cz0 = 0, half = 10, floorZ = 0;
 function fit() {
   let minE = 1e9, maxE = -1e9, minN = 1e9, maxN = -1e9, minA = 1e9, maxA = -1e9;
@@ -729,31 +692,6 @@ function draw() {
     path.push({a, b, depth: (a[2] + b[2]) / 2, color: hue, lw: pilot ? 3.2 : (seen ? 3 : 2.6)});
   }
   strokeFarFirst(path);
-  ctx.strokeStyle = "#111";
-  ctx.fillStyle = "#111";
-  ctx.lineWidth = 1.4;
-  const noseStep = Math.max(1, Math.floor(FLIGHT.length / 14));
-  for (let i = 0; i < FLIGHT.length; i += noseStep) {
-    const p = FLIGHT[i];
-    const yaw = p.yaw * Math.PI / 180;
-    const tip = projectENU(p.e + Math.sin(yaw) * noseM, p.n + Math.cos(yaw) * noseM, p.alt);
-    const base = project(p);
-    ctx.beginPath();
-    ctx.moveTo(base[0], base[1]);
-    ctx.lineTo(tip[0], tip[1]);
-    ctx.stroke();
-    const dx = tip[0] - base[0], dy = tip[1] - base[1];
-    const len = Math.hypot(dx, dy) || 1;
-    const ux = dx / len, uy = dy / len;
-    const head = Math.max(8, Math.min(14, len * 0.42));
-    const px = -uy, py = ux;
-    ctx.beginPath();
-    ctx.moveTo(tip[0], tip[1]);
-    ctx.lineTo(tip[0] - ux * head + px * head * 0.42, tip[1] - uy * head + py * head * 0.42);
-    ctx.lineTo(tip[0] - ux * head - px * head * 0.42, tip[1] - uy * head - py * head * 0.42);
-    ctx.closePath();
-    ctx.fill();
-  }
   function drawVel(p, width) {
     if ((p.mode || "") === "ACRO") return;
     if (p.aim_n == null) return;
@@ -782,8 +720,7 @@ function draw() {
     ctx.closePath();
     ctx.fill();
   }
-  for (let i = 0; i < FLIGHT.length; i += noseStep) drawVel(FLIGHT[i], 1.6);
-  drawVel(FLIGHT[selected], 2.6);
+  if (over) drawVel(FLIGHT[selected], 2.6);
   ctx.fillStyle = "#111";
   FLIGHT.forEach(p => {
     if (p.label == null) return;
@@ -795,9 +732,11 @@ function draw() {
   const s = project(FLIGHT[0]), end = project(FLIGHT[FLIGHT.length - 1]);
   ctx.fillStyle = "#1e8e3e"; ctx.beginPath(); ctx.arc(s[0], s[1], 5, 0, 7); ctx.fill();
   ctx.fillStyle = "#1c2833"; ctx.beginPath(); ctx.arc(end[0], end[1], 5, 0, 7); ctx.fill();
-  const sel = project(FLIGHT[selected]);
-  ctx.strokeStyle = "#e67e22"; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(sel[0], sel[1], 7, 0, 7); ctx.stroke();
+  if (over) {
+    const sel = project(FLIGHT[selected]);
+    ctx.strokeStyle = "#e67e22"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sel[0], sel[1], 7, 0, 7); ctx.stroke();
+  }
   ctx.font = "bold 13px sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "bottom";
@@ -931,10 +870,31 @@ function nearest(mx, my) {
   return {i: best, d: Math.sqrt(bestD)};
 }
 let dragging = false, lx = 0, ly = 0;
-canvas.addEventListener("pointerdown", ev => { dragging = true; lx = ev.clientX; ly = ev.clientY; canvas.setPointerCapture(ev.pointerId); });
-canvas.addEventListener("pointerup", () => { dragging = false; });
-canvas.addEventListener("pointermove", ev => {
+function aimAt(ev) {
   const r = canvas.getBoundingClientRect();
+  const hit = nearest(ev.clientX - r.left, ev.clientY - r.top);
+  const near = hit.d <= 26;
+  if (near) {
+    over = true;
+    if (hit.i !== selected) show(hit.i);
+    else draw();
+  } else if (over) {
+    over = false;
+    draw();
+  }
+}
+canvas.addEventListener("pointerdown", ev => {
+  dragging = true; lx = ev.clientX; ly = ev.clientY;
+  canvas.setPointerCapture(ev.pointerId);
+  if (over) { over = false; draw(); }
+});
+canvas.addEventListener("pointerup", ev => { dragging = false; aimAt(ev); });
+canvas.addEventListener("pointerleave", () => {
+  if (!over) return;
+  over = false;
+  draw();
+});
+canvas.addEventListener("pointermove", ev => {
   if (dragging) {
     camYaw += (ev.clientX - lx) * 0.008;
     camPitch = Math.max(0.15, Math.min(1.35, camPitch + (ev.clientY - ly) * 0.006));
@@ -942,8 +902,7 @@ canvas.addEventListener("pointermove", ev => {
     draw();
     return;
   }
-  const hit = nearest(ev.clientX - r.left, ev.clientY - r.top);
-  if (hit.d <= 26 && hit.i !== selected) show(hit.i);
+  aimAt(ev);
 });
 canvas.addEventListener("wheel", ev => {
   ev.preventDefault();
