@@ -1271,16 +1271,21 @@ header { display:flex; align-items:center; gap:14px; padding:8px 16px;
 .flight-file:hover { background:#f7f8fb; }
 .flight-empty { margin:0; color:var(--muted); font-size:12px; }
 #drawer-empty { margin:0; color:var(--muted); font-size:13px; }
-#plot { position:absolute; inset:0; z-index:800; background:var(--bg);
-  display:flex; flex-direction:column; }
+#plot { position:absolute; inset:0; z-index:700; display:flex; padding:18px;
+  background:#07083533; }
 #plot[hidden] { display:none !important; }
-.plot-bar { display:flex; align-items:center; gap:12px; padding:8px 12px;
+.plot-window { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column;
+  background:#fff; border:1px solid var(--line); border-radius:14px;
+  box-shadow:0 18px 48px #07083555; overflow:hidden; }
+.plot-bar { display:flex; align-items:center; gap:12px; padding:8px 8px 8px 14px;
   background:#fff; border-bottom:1px solid var(--line); }
-#plot-close { border:1px solid var(--line); background:#fff; color:var(--navy);
-  border-radius:8px; padding:6px 12px; font:inherit; font-weight:650; cursor:pointer; }
+#plot-close { margin-left:auto; width:36px; height:36px; border:0; border-radius:8px;
+  background:transparent; color:var(--navy); font:inherit; font-size:18px; font-weight:700;
+  line-height:1; cursor:pointer; }
+#plot-close:hover { background:#f2f3f5; }
 #plot-name { color:var(--navy); font-weight:650; font-size:13px; overflow:hidden;
   text-overflow:ellipsis; white-space:nowrap; }
-#plot-frame { flex:1; width:100%; border:0; background:#fff; }
+#plot-frame { flex:1; width:100%; border:0; background:#fff; min-height:0; }
 #who { margin:0; color:var(--navy); font-weight:650; }
 #status { font-size:11px; font-weight:700; letter-spacing:.06em;
   text-transform:uppercase; padding:5px 10px; border-radius:999px; background:#f6f1e2; color:var(--warn); }
@@ -1413,6 +1418,15 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
     </div>
     <div class="legend"><i></i>Search move</div>
     <div id="hint"></div>
+    <div id="plot" hidden>
+      <div class="plot-window">
+        <div class="plot-bar">
+          <span id="plot-name"></span>
+          <button type="button" id="plot-close" aria-label="Close">X</button>
+        </div>
+        <iframe id="plot-frame" title="Flight"></iframe>
+      </div>
+    </div>
   </div>
   <aside><div class="side">
     <div class="camwrap">
@@ -1458,13 +1472,6 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
     <p class="err" id="err"></p>
     <div class="stats" id="meta"></div>
   </div></aside>
-  <div id="plot" hidden>
-    <div class="plot-bar">
-      <button type="button" id="plot-close">Back to map</button>
-      <span id="plot-name"></span>
-    </div>
-    <iframe id="plot-frame" title="Flight"></iframe>
-  </div>
 </main>
 <script>
 var map = L.map("map", {zoomControl:true}).setView([37.90, 23.70], 15);

@@ -44,7 +44,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "flight_reconstruction"
 _STAMP = re.compile(r"^control_(\d{4})(\d{2})(\d{2})_(\d{6})\.csv$")
-HTML_VERSION = "3"
+HTML_VERSION = "4"
 _DAY_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EARTH_R = 6378137.0
 FRAME_W, FRAME_H = 640, 480
@@ -406,6 +406,8 @@ def write_png(points, path, title):
               arrow_length_ratio=0.35, linewidth=1.1, normalize=False)
     vxs, vys, vzs, vus, vvs, vws = [], [], [], [], [], []
     for p in points[::step]:
+        if (p.get("mode") or "") == "ACRO":
+            continue
         vn = p.get("vn") or 0.0
         ve = p.get("ve") or 0.0
         up = p.get("climb") or 0.0
@@ -457,7 +459,7 @@ def write_png(points, path, title):
     thr_text = "throttle n/a" if thr is None else "throttle %.2f–%.2f" % thr
     ax.set_title(
         "%s\nroll swing %.0f°   pitch swing %.0f°   yaw swing %.0f°   %s\n"
-        "%d boxes. Numbers 1, 2, 3… are each second. Green start. Red had a box. Yellow is the pilot in ACRO. Black arrows are the nose. Teal arrows are the velocity."
+        "%d boxes. Numbers 1, 2, 3… are each second. Green start. Red had a box. Yellow is the pilot in ACRO. Black arrows are the nose. Teal arrows are the velocity, and they stop on the yellow part."
         % (title, info["roll"], info["pitch"], info["yaw"], thr_text,
            info["boxes"]),
         fontsize=9)
@@ -561,7 +563,7 @@ HTML = """<!DOCTYPE html>
      <span class="swatch" style="background:#c0392b"></span>box
      <span class="swatch" style="background:#E6B000"></span>pilot in ACRO</p>
   <p><span class="swatch" style="background:#111"></span>nose
-     <span class="swatch" style="background:#0e7490"></span>velocity</p>
+     <span class="swatch" style="background:#0e7490"></span>velocity, not on the yellow part</p>
   <p>Roll __ROLL__°. Pitch __PITCH__°. Yaw __YAW__°. __BOXES__ boxes.</p>
   <p class="readout" id="readout"></p>
   <p><button id="prev" type="button">Previous box</button><button id="next" type="button">Next box</button></p>
@@ -691,6 +693,7 @@ function draw() {
     ctx.fill();
   }
   function drawVel(p, width) {
+    if ((p.mode || "") === "ACRO") return;
     const vn = p.vn || 0, ve = p.ve || 0, up = p.climb || 0;
     const sp = Math.hypot(vn, ve, up);
     if (sp < 0.3) return;
