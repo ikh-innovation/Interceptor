@@ -53,6 +53,7 @@ HIT_MPS_DEFAULT = 35.0
 HIT_MPS_MIN, HIT_MPS_MAX = 5.0, 35.0
 LOCK_S_MIN, LOCK_S_MAX = 0.5, 10.0
 BANK_MAX_DEG  = 35.0     # turn limit inside ANGLE_MAX (40°)
+LEAD_S        = 3.5      # aim the velocity where the line of sight will be
 VERT_ACCEL    = 4.0      # m/s² written to WPNAV_ACCEL_Z during a chase
 # The chase no longer estimates range from the box. The desk plant still
 # draws a 0.30 m target, so this width stays.
@@ -65,6 +66,10 @@ MODE_TIMEOUT    = 4.0
 
 def _clamp(v, lo, hi):
     return lo if v < lo else (hi if v > hi else v)
+
+
+def _wrap_pi(a):
+    return (a + math.pi) % (2.0 * math.pi) - math.pi
 
 
 def _dist(a, b):
@@ -122,6 +127,9 @@ class WifiTarget:
         self._w_rate_f = None
         self._chase_since = None
         self._a_cmd = 0.0            # forward accel, slewed so the pitch can be followed
+        self._path_hdg = None        # inertial heading of the velocity command
+        self._los_prev = None
+        self._los_rate_f = None
         self._vn = self._ve = self._vd = 0.0
         self._speed_cmd = 0.0
         self._params_saved = None    # FC values to restore after an engage
@@ -550,6 +558,9 @@ class WifiTarget:
             self._w_rate_f = None
             self._chase_since = None
             self._a_cmd = 0.0
+            self._path_hdg = None
+            self._los_prev = None
+            self._los_rate_f = None
             self._rel = None
             self._tgt = None
             self._rng = None
@@ -711,29 +722,76 @@ class WifiTarget:
             return False
         return abs(rate) > math.radians(10.0)
 
-    def _smooth_rate(self, slot, raw, dt):
+    def _smooth_rate(self, slot, raw, dt, tau=0.25):
         """Low-pass a sight rate. The lead must not chase pixel jitter."""
         prev = getattr(self, slot)
-        if prev is None:
+        if prev is None or dt <= 0.0:
             smoothed = raw
         else:
-            smoothed = prev + (dt / (0.25 + dt)) * (raw - prev)
+            smoothed = prev + (dt / (tau + dt)) * (raw - prev)
         setattr(self, slot, smoothed)
         return smoothed
 
+    def _los_aim(self, yaw, az, dt):
+        """Smoothed line of sight and its rate.
+
+        A raw frame-to-frame bearing flips sign when the camera vibrates or
+        the nose moves a tick before the pixels do. Differentiating that flip
+        reversed the lead every cycle, so the velocity never aimed ahead.
+        """
+        los = _wrap_pi(yaw + az)
+        prev = self._los_prev
+        if prev is None or dt <= 0.0:
+            self._los_prev = los
+            self._los_rate_f = 0.0
+            return los, 0.0
+        delta = _wrap_pi(los - prev)
+        smooth = _wrap_pi(prev + (dt / (0.12 + dt)) * delta)
+        raw = _clamp(_wrap_pi(smooth - prev) / dt, -1.5, 1.5)
+        self._los_prev = smooth
+        return smooth, self._smooth_rate("_los_rate_f", raw, dt, tau=0.15)
+
+    def _steer_path(self, los, los_rate):
+        """Aim the velocity ahead of the line of sight.
+
+        The aim itself is not bank-limited. The command that follows it is:
+        sideways accel stays inside the chase bank, and accel along the nose
+        stays inside the pitch the lens can accept. A second bank limit here
+        made the aim lag the crossing target, so the aircraft arrived behind it.
+        """
+        # Full lead while the bearing is moving, which is a crossing target.
+        # When the bearing stops, the target has turned, and the long lead
+        # would aim past the turn. A steady crosser keeps its rate until
+        # the pass, so it keeps the lead.
+        moving = min(1.0, abs(los_rate) / math.radians(5.0))
+        horizon = 1.0 + (LEAD_S - 1.0) * moving
+        lead = _clamp(los_rate * horizon, -math.radians(40.0), math.radians(40.0))
+        self._path_hdg = _wrap_pi(los + lead)
+        return self._path_hdg
+
     def _command_center(self, dt, chase):
-        """Yaw onto the box, hold the target's height, then close along the nose.
+        """Keep the nose on the box. Fly the velocity ahead of that line of sight.
 
         The camera looks 15° up, so a level target sits low in the frame.
         Altitude follows its elevation above the horizon, not that offset.
-        Yaw aims about half a second ahead. Forward speed uses the box where
-        it is now. A centered chase may pitch a little further.
+        The velocity command is its own setpoint. It is not rebuilt from the
+        measured speed: that glued PSC.DV to PSC.VX and the chase never asked
+        for the hit speed. Forward accel stays inside the pitch the lens can
+        accept. A stale box is not a direction — the last command is resent.
         """
         b = self.b
         sight = self._sight_now()
         if sight is None:
             return
         dt = max(dt, 1e-3)
+        if not self._sight_fresh(dt):
+            # The pixels still stored are where the box was. Steering on them
+            # after the camera has moved turns the aircraft away from it.
+            yaw_deg = self._yaw_cmd
+            if yaw_deg is None:
+                yaw_deg = math.degrees(self._att()["yaw"])
+            b.guided_velocity(self._vn, self._ve, self._vd, yaw_deg=yaw_deg)
+            return
         az, el_cam, _bw, _fw = self._angles(sight)
         att = self._att()
         yaw = att["yaw"]
@@ -742,10 +800,9 @@ class WifiTarget:
             pitch = 0.0
         cmd_az = self._shape_error("_az_f", az, dt)
         cmd_el = self._shape_error("_el_f", el_cam, dt)
-        az_rate = self._smooth_rate("_az_rate_f", self._az_rate, dt)
-        # About a second ahead, so a crossing target is cut off rather than
-        # followed from behind. A static box has no rate, so the aim stays on it.
-        lead_az = _clamp(az_rate * 1.0, -math.radians(18.0), math.radians(18.0))
+        # Image rate still ends a lock early when the box is running out.
+        # The lead itself uses the inertial rate, below.
+        self._smooth_rate("_az_rate_f", self._az_rate, dt)
         # Horizon elevation. Pitch + 15° + camera angle. A level target is 0
         # even though it is 15° below the crosshair.
         world_el = pitch + math.radians(CAM_TILT_DEG) + el_cam
@@ -759,17 +816,19 @@ class WifiTarget:
             if self._chase_since is None:
                 self._chase_since = self.now
             ramp = _clamp((self.now - self._chase_since) / 0.6, 0.0, 1.0)
-            # Zero out near 46°, past the ±31° lens. The cut uses the aim,
-            # so the intentional lead is not treated as a box in the corner.
-            # Height uses the horizon: the 15° mount is not a reason to slow.
-            aim_err = cmd_az + lead_az
-            az_k = max(0.0, 1.0 - abs(aim_err) / math.radians(46.0))
+            # Slow only while the box itself is off the lens. The lead is in
+            # the velocity heading, so it must not look like a corner.
+            az_k = max(0.0, 1.0 - abs(cmd_az) / math.radians(46.0))
             excess = max(0.0, abs(el_fly) - math.radians(12.0))
             el_k = max(0.2, 1.0 - excess / math.radians(22.0))
             s = v_max * az_k * el_k * ramp
             vd_cap = min(8.0, v_max)
         else:
-            s = 0.0
+            # Keep the speed already commanded, and creep if that is still
+            # zero. Measured speed is not the setpoint: a lag would brake the
+            # nose and carry the box out of the lens.
+            cmd_sp = math.hypot(self._vn, self._ve)
+            s = min(v_max, max(cmd_sp, 8.0))
             vd_cap = 6.0
         # Elevation the box would have with the nose level. Budgeting from
         # the measured elevation makes the cap collapse as soon as the nose
@@ -781,7 +840,7 @@ class WifiTarget:
         # Extra pitch when the nose is on the aim and either the box is on
         # the crosshair or the target is already at the right height. A level
         # target sits ~15° low in this camera even when the height is right.
-        on_cross = (chase and abs(cmd_az + lead_az) < math.radians(6.0)
+        on_cross = (chase and abs(cmd_az) < math.radians(6.0)
                     and (abs(cmd_el) < math.radians(6.0)
                          or abs(el_fly) < math.radians(6.0)))
         # 14° while the box is off the crosshair. On it, the lens still
@@ -791,43 +850,30 @@ class WifiTarget:
         room_up = _clamp(half - guard + el_level, math.radians(2.0), math.radians(10.0))
         a_down = g * math.tan(room_down)
         a_up = g * math.tan(room_up)
-        own = self._own_vel()
-        cy, sy = math.cos(yaw), math.sin(yaw)
-        if own is not None:
-            base_along = own[0] * cy + own[1] * sy
-            base_right = -own[0] * sy + own[1] * cy
-            vd_now = own[2]
-        else:
-            base_along = self._vn * cy + self._ve * sy
-            base_right = -self._vn * sy + self._ve * cy
-            vd_now = self._vd
-        # No backward bias. A held nose-up speed runs away and the box hunts.
-        # Height comes from the horizon elevation, below.
-        err = s - base_along
-        if err >= 0.0:
-            a_want = min(a_down, err / dt)
-        else:
-            a_want = max(-a_up, err / dt)
-        # About 8°/s of pitch near level, a bit quicker once the box is centered.
+        # Move the command toward the collision heading. The step along the
+        # nose is the pitch; it stays inside the lens. The step sideways is
+        # the bank. Measured speed is not copied back in, so a lag cannot
+        # pull the command down with it.
+        los, los_rate = self._los_aim(yaw, az, dt)
+        path = self._steer_path(los, los_rate)
+        des_n = s * math.cos(path)
+        des_e = s * math.sin(path)
+        dn = des_n - self._vn
+        de = des_e - self._ve
+        fx, fy = math.cos(yaw), math.sin(yaw)
+        a_fwd = _clamp((dn * fx + de * fy) / dt, -a_up, a_down)
         jerk = 2.0 if on_cross else 1.4
-        self._a_cmd += _clamp(a_want - self._a_cmd, -jerk * dt, jerk * dt)
-        v_along = base_along + self._a_cmd * dt
-        if err >= 0.0:
-            v_along = min(v_along, s)
-        else:
-            v_along = max(v_along, s)
-        bleed = min(2.0, a_up) * dt
-        if base_right > 0.0:
-            v_right = max(0.0, base_right - bleed)
-        else:
-            v_right = min(0.0, base_right + bleed)
-        self._vn = v_along * cy - v_right * sy
-        self._ve = v_along * sy + v_right * cy
+        self._a_cmd += _clamp(a_fwd - self._a_cmd, -jerk * dt, jerk * dt)
+        df = self._a_cmd * dt
+        a_lat = g * math.tan(math.radians(BANK_MAX_DEG))
+        dr = _clamp((-dn * fy + de * fx), -a_lat * dt, a_lat * dt)
+        self._vn += df * fx - dr * fy
+        self._ve += df * fy + dr * fx
         sp = math.hypot(self._vn, self._ve)
         if sp > v_max > 1e-3:
             self._vn *= v_max / sp
             self._ve *= v_max / sp
-            v_along = self._vn * cy + self._ve * sy
+        v_along = math.hypot(self._vn, self._ve)
         # Full vertical speed at 8° above or below the horizon. While closing,
         # also fly along that line of sight. The two are not added: the
         # stronger one in the right direction wins, so a level target holds
@@ -840,11 +886,11 @@ class WifiTarget:
         vd_d = min(vd_fb, vd_los) if el_fly >= 0.0 else max(vd_fb, vd_los)
         vd_d = _clamp(vd_d, -vd_cap, vd_cap)
         a_v = 8.0
-        self._vd = vd_now + _clamp(vd_d - vd_now, -a_v * dt, a_v * dt)
+        self._vd += _clamp(vd_d - self._vd, -a_v * dt, a_v * dt)
         self._vd = _clamp(self._vd, -vd_cap, vd_cap)
         self._speed_cmd = math.hypot(self._vn, self._ve)
         b.guided_velocity(self._vn, self._ve, self._vd,
-                          yaw_deg=self._yaw_toward(yaw, az + lead_az, dt))
+                          yaw_deg=self._yaw_toward(yaw, az, dt))
 
     def _engage_param_values(self):
         """FC ceilings for this engage. The command itself may be slower."""
@@ -865,7 +911,7 @@ class WifiTarget:
         self._hold_params({"WPNAV_ACCEL": 100.0})
 
     def _seed_velocity(self):
-        """Start the engage from the speed the aircraft already has."""
+        """Start the lock from the speed the aircraft already has."""
         tel = {}
         if self.b is not None and hasattr(self.b, "telemetry"):
             tel = self.b.telemetry() or {}
@@ -896,8 +942,9 @@ class WifiTarget:
                     current[name] = value
 
     def _enter_engage(self):
+        # Do not copy the measured speed back into the command here. The lock
+        # already started the setpoint, and a copy would drop PSC.DV onto PSC.V.
         self._hold_params(self._engage_param_values())
-        self._seed_velocity()
         self.log("[TARGET] ENGAGE — speed ceiling %.0f m/s" % self._hit_mps)
 
     def _restore_params(self):
@@ -926,6 +973,9 @@ class WifiTarget:
         self._w_rate_f = None
         self._chase_since = None
         self._a_cmd = 0.0
+        self._path_hdg = None
+        self._los_prev = None
+        self._los_rate_f = None
         self._lock_since = None
         self._vis_t = 0.0
         self._rel = None
