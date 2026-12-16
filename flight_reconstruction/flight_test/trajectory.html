@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>flight_test</title>
+<style>
+  body { margin: 0; font: 14px/1.4 sans-serif; color: #1c2833; display: flex; height: 100vh; }
+  #stage { position: relative; flex: 1; min-width: 0; }
+  #view { width: 100%; height: 100%; background: #f7f9fb; display: block; cursor: grab; }
+  #card { position: absolute; top: 12px; left: 12px; width: 248px; background: #fff; border: 1px solid #111; padding: 8px; pointer-events: none; }
+  #cardtag { font-weight: 700; font-size: 18px; }
+  #cardnote { margin-top: 6px; font-size: 12px; white-space: pre-line; }
+  canvas.tile { width: 100%; height: auto; background: #fff; border: 1px solid #111; image-rendering: pixelated; display: none; }
+  canvas.tile.on { display: block; }
+  aside { width: 300px; box-sizing: border-box; padding: 14px 16px; border-left: 1px solid #d5d8dc; overflow: auto; }
+  h1 { font-size: 16px; margin: 0 0 8px; }
+  p { margin: 0 0 10px; }
+  button { margin-right: 6px; }
+  .readout { font-variant-numeric: tabular-nums; white-space: pre-line; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="view"></canvas>
+  <div id="card">
+    <div id="cardtag"></div>
+    <canvas class="tile" id="cardimg"></canvas>
+    <div id="cardnote"></div>
+  </div>
+</div>
+<aside>
+  <h1>flight_test</h1>
+  <p>Drag to orbit the 3D view. Scroll to zoom. Move along the path: that moment stays at the top left, including its GPS position.</p>
+  <p>The path is our aircraft. Blue had no box. Red had a box. Yellow is the pilot in ACRO. Black arrows point the nose. Numbers are each second.</p>
+  <p>Roll swing 51°. Pitch swing 34°. Yaw swing 219°. 58 boxes. This file draws the box itself, so it still shows on another computer.</p>
+  <canvas class="tile" id="frame"></canvas>
+  <p class="readout" id="readout"></p>
+  <p><button id="prev" type="button">Previous box</button><button id="next" type="button">Next box</button></p>
+  <p>A detection is a white frame. The black cross is the image center. The black rectangle is the box. No detection leaves that screen empty.</p>
+</aside>
+<script>
+const FLIGHT = [{"t": 0.0, "e": 0.0, "n": 0.0, "alt": 30.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": 1, "phase": "FOLLOWING", "mode": "", "lat": 37.9, "lon": 23.7, "speed": 0.0, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 24.4, "tgt": {"e": -10.0, "n": 22.0, "alt": 33.0, "lat": 37.9001979, "lon": 23.699886}}, {"t": 0.1, "e": 0.0, "n": 0.03, "alt": 30.0, "roll": 0.6, "pitch": -13.3, "yaw": 0.0, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000003, "lon": 23.7, "speed": 0.49, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 24.3, "tgt": {"e": -9.55, "n": 22.15, "alt": 33.14, "lat": 37.9001992, "lon": 23.6998912}}, {"t": 0.2, "e": 0.01, "n": 0.12, "alt": 30.0, "roll": 0.3, "pitch": -19.8, "yaw": 0.0, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000011, "lon": 23.7000001, "speed": 0.97, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 24.2, "tgt": {"e": -9.1, "n": 22.3, "alt": 33.28, "lat": 37.9002005, "lon": 23.6998963}}, {"t": 0.3, "e": 0.01, "n": 0.26, "alt": 30.0, "roll": 0.1, "pitch": -22.7, "yaw": -0.0, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000023, "lon": 23.7000001, "speed": 1.44, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 24.1, "tgt": {"e": -8.65, "n": 22.45, "alt": 33.42, "lat": 37.9002019, "lon": 23.6999014}}, {"t": 0.4, "e": 0.01, "n": 0.43, "alt": 30.0, "roll": 0.1, "pitch": -23.9, "yaw": -0.0, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000039, "lon": 23.7000001, "speed": 1.9, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 23.9, "tgt": {"e": -8.2, "n": 22.6, "alt": 33.56, "lat": 37.9002032, "lon": 23.6999065}}, {"t": 0.5, "e": 0.01, "n": 0.66, "alt": 30.0, "roll": 0.1, "pitch": -24.3, "yaw": -0.0, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000059, "lon": 23.7000001, "speed": 2.35, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 23.7, "tgt": {"e": -7.75, "n": 22.75, "alt": 33.7, "lat": 37.9002046, "lon": 23.6999117}}, {"t": 0.6, "e": 0.01, "n": 0.92, "alt": 30.0, "roll": -0.0, "pitch": -24.2, "yaw": -0.0, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000083, "lon": 23.7000001, "speed": 2.79, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 23.5, "tgt": {"e": -7.3, "n": 22.9, "alt": 33.84, "lat": 37.9002059, "lon": 23.6999168}}, {"t": 0.7, "e": 0.02, "n": 1.24, "alt": 30.0, "roll": 0.0, "pitch": -23.9, "yaw": -0.0, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000111, "lon": 23.7000002, "speed": 3.22, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 23.2, "tgt": {"e": -6.85, "n": 23.05, "alt": 33.98, "lat": 37.9002073, "lon": 23.6999219}}, {"t": 0.8, "e": 0.02, "n": 1.59, "alt": 30.0, "roll": -0.1, "pitch": -23.6, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000143, "lon": 23.7000002, "speed": 3.65, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 22.9, "tgt": {"e": -6.4, "n": 23.2, "alt": 34.12, "lat": 37.9002086, "lon": 23.6999271}}, {"t": 0.9, "e": 0.02, "n": 1.99, "alt": 30.0, "roll": -0.0, "pitch": -23.2, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000179, "lon": 23.7000002, "speed": 4.06, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 22.6, "tgt": {"e": -5.95, "n": 23.35, "alt": 34.26, "lat": 37.90021, "lon": 23.6999322}}, {"t": 1.0, "e": 0.02, "n": 2.43, "alt": 30.0, "roll": 0.0, "pitch": -22.8, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": 2, "phase": "FOLLOWING", "mode": "", "lat": 37.9000218, "lon": 23.7000002, "speed": 4.46, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 22.2, "tgt": {"e": -5.5, "n": 23.5, "alt": 34.4, "lat": 37.9002113, "lon": 23.6999373}}, {"t": 1.1, "e": 0.03, "n": 2.91, "alt": 30.0, "roll": -0.0, "pitch": -22.3, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000261, "lon": 23.7000003, "speed": 4.86, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 21.8, "tgt": {"e": -5.05, "n": 23.65, "alt": 34.54, "lat": 37.9002127, "lon": 23.6999424}}, {"t": 1.2, "e": 0.03, "n": 3.42, "alt": 30.0, "roll": 0.0, "pitch": -21.9, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000307, "lon": 23.7000003, "speed": 5.24, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 21.4, "tgt": {"e": -4.6, "n": 23.8, "alt": 34.68, "lat": 37.900214, "lon": 23.6999476}}, {"t": 1.3, "e": 0.03, "n": 3.97, "alt": 30.0, "roll": -0.1, "pitch": -21.4, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000357, "lon": 23.7000003, "speed": 5.62, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 21.0, "tgt": {"e": -4.15, "n": 23.95, "alt": 34.82, "lat": 37.9002154, "lon": 23.6999527}}, {"t": 1.4, "e": 0.03, "n": 4.56, "alt": 30.0, "roll": -0.0, "pitch": -21.0, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.900041, "lon": 23.7000003, "speed": 5.99, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 20.5, "tgt": {"e": -3.7, "n": 24.1, "alt": 34.96, "lat": 37.9002167, "lon": 23.6999578}}, {"t": 1.5, "e": 0.03, "n": 5.19, "alt": 30.0, "roll": 0.0, "pitch": -20.6, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000466, "lon": 23.7000003, "speed": 6.35, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 20.0, "tgt": {"e": -3.25, "n": 24.25, "alt": 35.1, "lat": 37.9002181, "lon": 23.699963}}, {"t": 1.6, "e": 0.03, "n": 5.84, "alt": 30.0, "roll": -0.0, "pitch": -20.2, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000525, "lon": 23.7000003, "speed": 6.7, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 19.5, "tgt": {"e": -2.8, "n": 24.4, "alt": 35.24, "lat": 37.9002194, "lon": 23.6999681}}, {"t": 1.7, "e": 0.04, "n": 6.55, "alt": 30.0, "roll": -0.0, "pitch": -19.8, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000588, "lon": 23.7000004, "speed": 7.05, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 18.9, "tgt": {"e": -2.35, "n": 24.55, "alt": 35.38, "lat": 37.9002208, "lon": 23.6999732}}, {"t": 1.8, "e": 0.04, "n": 7.25, "alt": 30.0, "roll": -0.1, "pitch": -3.9, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.9000651, "lon": 23.7000004, "speed": 6.89, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 18.4, "tgt": {"e": -1.9, "n": 24.7, "alt": 35.52, "lat": 37.9002221, "lon": 23.6999783}}, {"t": 1.9, "e": 0.04, "n": 7.9, "alt": 30.0, "roll": -0.1, "pitch": 8.0, "yaw": -0.1, "throttle": 0.46, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "FOLLOWING", "mode": "", "lat": 37.900071, "lon": 23.7000004, "speed": 6.48, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 17.9, "tgt": {"e": -1.45, "n": 24.85, "alt": 35.66, "lat": 37.9002235, "lon": 23.6999835}}, {"t": 2.0, "e": 0.04, "n": 8.55, "alt": 30.0, "roll": -0.1, "pitch": 4.0, "yaw": -0.1, "throttle": 0.46, "box": true, "ex": -30.1, "ey": -4.2, "bw": 9.1, "bh": 9.1, "fw": 640, "fh": 480, "label": 3, "phase": "LOOK", "mode": "", "lat": 37.9000768, "lon": 23.7000004, "speed": 6.48, "climb": -0.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 17.5, "tgt": {"e": -1.0, "n": 25.0, "alt": 35.8, "lat": 37.9002248, "lon": 23.6999886}}, {"t": 2.1, "e": 0.03, "n": 9.19, "alt": 30.03, "roll": 3.0, "pitch": 2.9, "yaw": -1.0, "throttle": 0.476, "box": true, "ex": -19.5, "ey": -24.4, "bw": 9.3, "bh": 9.3, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9000826, "lon": 23.7000003, "speed": 6.42, "climb": 0.4, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 17.0, "tgt": {"e": -0.55, "n": 25.15, "alt": 35.94, "lat": 37.9002262, "lon": 23.6999937}}, {"t": 2.2, "e": 0.01, "n": 9.84, "alt": 30.1, "roll": 4.0, "pitch": 2.2, "yaw": 1.4, "throttle": 0.492, "box": true, "ex": -31.2, "ey": -33.6, "bw": 9.6, "bh": 9.6, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9000884, "lon": 23.7000001, "speed": 6.43, "climb": 0.8, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 16.6, "tgt": {"e": -0.1, "n": 25.3, "alt": 36.08, "lat": 37.9002275, "lon": 23.6999989}}, {"t": 2.3, "e": 0.04, "n": 10.5, "alt": 30.21, "roll": 11.2, "pitch": -3.2, "yaw": -0.7, "throttle": 0.508, "box": true, "ex": -31.5, "ey": -91.1, "bw": 9.9, "bh": 9.9, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9000943, "lon": 23.7000004, "speed": 6.6, "climb": 1.2, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 16.1, "tgt": {"e": 0.35, "n": 25.45, "alt": 36.22, "lat": 37.9002289, "lon": 23.700004}}, {"t": 2.4, "e": 0.05, "n": 11.15, "alt": 30.36, "roll": 8.2, "pitch": -0.4, "yaw": 0.4, "throttle": 0.524, "box": true, "ex": -9.8, "ey": -77.5, "bw": 10.2, "bh": 10.2, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001002, "lon": 23.7000006, "speed": 6.6, "climb": 1.6, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 15.7, "tgt": {"e": 0.8, "n": 25.6, "alt": 36.36, "lat": 37.9002302, "lon": 23.7000091}}, {"t": 2.5, "e": 0.1, "n": 11.82, "alt": 30.55, "roll": 1.5, "pitch": -3.6, "yaw": -2.8, "throttle": 0.54, "box": true, "ex": 59.0, "ey": -112.1, "bw": 10.5, "bh": 10.5, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001062, "lon": 23.7000011, "speed": 6.71, "climb": 2.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 15.2, "tgt": {"e": 1.25, "n": 25.75, "alt": 36.5, "lat": 37.9002316, "lon": 23.7000142}}, {"t": 2.6, "e": 0.18, "n": 12.49, "alt": 30.78, "roll": 15.6, "pitch": -2.2, "yaw": 1.3, "throttle": 0.556, "box": true, "ex": -17.6, "ey": -100.9, "bw": 10.8, "bh": 10.8, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001122, "lon": 23.700002, "speed": 6.76, "climb": 2.4, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 14.7, "tgt": {"e": 1.7, "n": 25.9, "alt": 36.64, "lat": 37.9002329, "lon": 23.7000194}}, {"t": 2.7, "e": 0.25, "n": 13.17, "alt": 31.05, "roll": 10.3, "pitch": 0.3, "yaw": 3.9, "throttle": 0.572, "box": true, "ex": 3.1, "ey": -84.0, "bw": 11.2, "bh": 11.2, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001183, "lon": 23.7000028, "speed": 6.74, "climb": 2.8, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 14.2, "tgt": {"e": 2.15, "n": 26.05, "alt": 36.78, "lat": 37.9002343, "lon": 23.7000245}}, {"t": 2.8, "e": 0.35, "n": 13.84, "alt": 31.36, "roll": 2.6, "pitch": -3.0, "yaw": 1.4, "throttle": 0.588, "box": true, "ex": 70.3, "ey": -118.2, "bw": 11.6, "bh": 11.6, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001243, "lon": 23.700004, "speed": 6.85, "climb": 3.2, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 13.8, "tgt": {"e": 2.6, "n": 26.2, "alt": 36.92, "lat": 37.9002356, "lon": 23.7000296}}, {"t": 2.9, "e": 0.48, "n": 14.52, "alt": 31.67, "roll": 16.2, "pitch": -1.8, "yaw": 6.2, "throttle": 0.588, "box": true, "ex": -13.7, "ey": -103.7, "bw": 12.0, "bh": 12.0, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001304, "lon": 23.7000055, "speed": 6.9, "climb": 3.2, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 13.3, "tgt": {"e": 3.05, "n": 26.35, "alt": 37.06, "lat": 37.900237, "lon": 23.7000348}}, {"t": 3.0, "e": 0.65, "n": 15.2, "alt": 32.02, "roll": 5.5, "pitch": -2.9, "yaw": 2.9, "throttle": 0.604, "box": true, "ex": 74.3, "ey": -122.5, "bw": 12.5, "bh": 12.5, "fw": 640, "fh": 480, "label": 4, "phase": "LOOK", "mode": "", "lat": 37.9001365, "lon": 23.7000074, "speed": 6.96, "climb": 3.6, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 12.8, "tgt": {"e": 3.5, "n": 26.5, "alt": 37.2, "lat": 37.9002383, "lon": 23.7000399}}, {"t": 3.1, "e": 0.83, "n": 15.86, "alt": 32.37, "roll": 17.6, "pitch": -1.7, "yaw": 9.4, "throttle": 0.604, "box": true, "ex": -18.4, "ey": -108.8, "bw": 12.9, "bh": 12.9, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001425, "lon": 23.7000095, "speed": 7.04, "climb": 3.6, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 12.3, "tgt": {"e": 3.95, "n": 26.65, "alt": 37.34, "lat": 37.9002397, "lon": 23.700045}}, {"t": 3.2, "e": 1.07, "n": 16.54, "alt": 32.76, "roll": 18.8, "pitch": -2.9, "yaw": 6.7, "throttle": 0.62, "box": true, "ex": 10.8, "ey": -126.5, "bw": 13.5, "bh": 13.5, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001486, "lon": 23.7000122, "speed": 7.18, "climb": 4.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 11.8, "tgt": {"e": 4.4, "n": 26.8, "alt": 37.48, "lat": 37.900241, "lon": 23.7000501}}, {"t": 3.3, "e": 1.36, "n": 17.22, "alt": 33.19, "roll": 24.3, "pitch": -2.8, "yaw": 8.1, "throttle": 0.636, "box": true, "ex": -9.2, "ey": -123.8, "bw": 14.1, "bh": 14.1, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001547, "lon": 23.7000155, "speed": 7.36, "climb": 4.4, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 11.3, "tgt": {"e": 4.85, "n": 26.95, "alt": 37.62, "lat": 37.9002424, "lon": 23.7000553}}, {"t": 3.4, "e": 1.64, "n": 17.89, "alt": 33.64, "roll": 14.7, "pitch": 0.5, "yaw": 11.6, "throttle": 0.636, "box": true, "ex": 30.6, "ey": -85.7, "bw": 14.8, "bh": 14.8, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001607, "lon": 23.7000187, "speed": 7.32, "climb": 4.4, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 10.8, "tgt": {"e": 5.3, "n": 27.1, "alt": 37.76, "lat": 37.9002437, "lon": 23.7000604}}, {"t": 3.5, "e": 1.99, "n": 18.55, "alt": 34.05, "roll": 22.2, "pitch": 2.0, "yaw": 15.4, "throttle": 0.62, "box": true, "ex": -5.9, "ey": -59.9, "bw": 15.5, "bh": 15.5, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001666, "lon": 23.7000226, "speed": 7.38, "climb": 4.0, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 10.2, "tgt": {"e": 5.75, "n": 27.25, "alt": 37.9, "lat": 37.9002451, "lon": 23.7000655}}, {"t": 3.6, "e": 2.38, "n": 19.19, "alt": 34.47, "roll": 26.0, "pitch": -2.7, "yaw": 13.3, "throttle": 0.633, "box": true, "ex": -3.6, "ey": -106.6, "bw": 16.3, "bh": 16.3, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001724, "lon": 23.7000271, "speed": 7.65, "climb": 4.32, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 9.8, "tgt": {"e": 6.2, "n": 27.4, "alt": 38.04, "lat": 37.9002464, "lon": 23.7000707}}, {"t": 3.7, "e": 2.81, "n": 19.84, "alt": 34.93, "roll": 24.4, "pitch": -3.5, "yaw": 14.7, "throttle": 0.649, "box": true, "ex": 6.2, "ey": -111.4, "bw": 17.3, "bh": 17.3, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001782, "lon": 23.700032, "speed": 7.86, "climb": 4.72, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 9.2, "tgt": {"e": 6.65, "n": 27.55, "alt": 38.18, "lat": 37.9002478, "lon": 23.7000758}}, {"t": 3.8, "e": 3.3, "n": 20.48, "alt": 35.39, "roll": 25.3, "pitch": -4.2, "yaw": 14.6, "throttle": 0.639, "box": true, "ex": 14.3, "ey": -115.0, "bw": 18.3, "bh": 18.3, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.900184, "lon": 23.7000376, "speed": 8.12, "climb": 4.48, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 8.7, "tgt": {"e": 7.1, "n": 27.7, "alt": 38.32, "lat": 37.9002491, "lon": 23.7000809}}, {"t": 3.9, "e": 3.85, "n": 21.12, "alt": 35.85, "roll": 27.5, "pitch": -4.4, "yaw": 15.9, "throttle": 0.639, "box": true, "ex": 5.9, "ey": -103.9, "bw": 19.6, "bh": 19.6, "fw": 640, "fh": 480, "label": null, "phase": "LOOK", "mode": "", "lat": 37.9001897, "lon": 23.7000438, "speed": 8.42, "climb": 4.48, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 8.1, "tgt": {"e": 7.55, "n": 27.85, "alt": 38.46, "lat": 37.9002505, "lon": 23.700086}}, {"t": 4.0, "e": 4.44, "n": 21.75, "alt": 36.29, "roll": 22.6, "pitch": -4.8, "yaw": 16.4, "throttle": 0.64, "box": true, "ex": 29.5, "ey": -101.1, "bw": 21.0, "bh": 21.0, "fw": 640, "fh": 480, "label": 5, "phase": "LOOK", "mode": "", "lat": 37.9001954, "lon": 23.7000505, "speed": 8.66, "climb": 4.49, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 7.6, "tgt": {"e": 8.0, "n": 28.0, "alt": 38.6, "lat": 37.9002518, "lon": 23.7000912}}, {"t": 4.1, "e": 5.06, "n": 22.35, "alt": 36.71, "roll": 25.5, "pitch": 8.0, "yaw": 21.3, "throttle": 0.624, "box": true, "ex": 34.4, "ey": 27.8, "bw": 22.6, "bh": 22.6, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002008, "lon": 23.7000576, "speed": 8.59, "climb": 4.09, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 7.0, "tgt": {"e": 8.45, "n": 28.15, "alt": 38.74, "lat": 37.9002532, "lon": 23.7000963}}, {"t": 4.2, "e": 5.73, "n": 22.9, "alt": 37.09, "roll": 27.6, "pitch": 9.6, "yaw": 26.9, "throttle": 0.608, "box": true, "ex": -3.1, "ey": 74.3, "bw": 24.3, "bh": 24.3, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002057, "lon": 23.7000652, "speed": 8.66, "climb": 3.69, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 6.5, "tgt": {"e": 8.9, "n": 28.3, "alt": 38.88, "lat": 37.9002545, "lon": 23.7001014}}, {"t": 4.3, "e": 6.44, "n": 23.43, "alt": 37.43, "roll": 27.1, "pitch": 0.4, "yaw": 27.1, "throttle": 0.592, "box": true, "ex": -42.3, "ey": 5.8, "bw": 26.3, "bh": 26.3, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002105, "lon": 23.7000733, "speed": 8.98, "climb": 3.29, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 6.0, "tgt": {"e": 9.35, "n": 28.45, "alt": 39.02, "lat": 37.9002559, "lon": 23.7001066}}, {"t": 4.4, "e": 7.17, "n": 23.98, "alt": 37.75, "roll": 16.9, "pitch": -6.6, "yaw": 25.6, "throttle": 0.592, "box": true, "ex": -24.7, "ey": -64.6, "bw": 28.8, "bh": 28.8, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002154, "lon": 23.7000816, "speed": 9.25, "climb": 3.29, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.5, "tgt": {"e": 9.8, "n": 28.6, "alt": 39.16, "lat": 37.9002572, "lon": 23.7001117}}, {"t": 4.5, "e": 7.9, "n": 24.53, "alt": 38.09, "roll": 11.2, "pitch": 1.5, "yaw": 27.5, "throttle": 0.592, "box": true, "ex": -7.8, "ey": 22.1, "bw": 31.8, "bh": 31.8, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002204, "lon": 23.7000899, "speed": 9.16, "climb": 3.29, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.0, "tgt": {"e": 10.25, "n": 28.75, "alt": 39.3, "lat": 37.9002586, "lon": 23.7001168}}, {"t": 4.6, "e": 8.67, "n": 25.08, "alt": 38.44, "roll": 12.4, "pitch": -3.4, "yaw": 23.8, "throttle": 0.6, "box": true, "ex": 7.0, "ey": -14.5, "bw": 35.6, "bh": 35.6, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002253, "lon": 23.7000987, "speed": 9.43, "climb": 3.49, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 4.5, "tgt": {"e": 10.7, "n": 28.9, "alt": 39.44, "lat": 37.9002599, "lon": 23.7001219}}, {"t": 4.7, "e": 9.43, "n": 25.63, "alt": 38.79, "roll": 6.2, "pitch": -1.7, "yaw": 24.7, "throttle": 0.6, "box": true, "ex": 7.1, "ey": 12.9, "bw": 40.4, "bh": 40.4, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002302, "lon": 23.7001074, "speed": 9.43, "climb": 3.49, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 3.9, "tgt": {"e": 11.15, "n": 29.05, "alt": 39.58, "lat": 37.9002613, "lon": 23.7001271}}, {"t": 4.8, "e": 10.21, "n": 26.17, "alt": 39.14, "roll": 3.1, "pitch": -0.8, "yaw": 24.3, "throttle": 0.6, "box": true, "ex": 0.9, "ey": 38.2, "bw": 46.6, "bh": 46.6, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002351, "lon": 23.7001162, "speed": 9.43, "climb": 3.49, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 3.4, "tgt": {"e": 11.6, "n": 29.2, "alt": 39.72, "lat": 37.9002626, "lon": 23.7001322}}, {"t": 4.9, "e": 10.98, "n": 26.72, "alt": 39.48, "roll": 1.6, "pitch": -0.4, "yaw": 22.7, "throttle": 0.6, "box": true, "ex": -6.4, "ey": 69.2, "bw": 54.9, "bh": 54.9, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.90024, "lon": 23.700125, "speed": 9.43, "climb": 3.49, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 2.9, "tgt": {"e": 12.05, "n": 29.35, "alt": 39.86, "lat": 37.900264, "lon": 23.7001373}}, {"t": 5.0, "e": 11.75, "n": 27.25, "alt": 39.84, "roll": 0.8, "pitch": -0.2, "yaw": 20.1, "throttle": 0.6, "box": true, "ex": -16.6, "ey": 101.5, "bw": 66.2, "bh": 66.2, "fw": 640, "fh": 480, "label": 6, "phase": "ENGAGE", "mode": "", "lat": 37.9002448, "lon": 23.7001338, "speed": 9.43, "climb": 3.49, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 2.4, "tgt": {"e": 12.5, "n": 29.5, "alt": 40.0, "lat": 37.9002653, "lon": 23.7001425}}, {"t": 5.1, "e": 12.53, "n": 27.8, "alt": 40.18, "roll": 0.4, "pitch": -0.1, "yaw": 16.1, "throttle": 0.6, "box": true, "ex": -31.3, "ey": 151.0, "bw": 82.4, "bh": 82.4, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002497, "lon": 23.7001426, "speed": 9.43, "climb": 3.49, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 1.9, "tgt": {"e": 12.95, "n": 29.65, "alt": 40.14, "lat": 37.9002666, "lon": 23.7001476}}, {"t": 5.2, "e": 13.3, "n": 28.34, "alt": 40.53, "roll": 0.2, "pitch": -0.1, "yaw": 9.4, "throttle": 0.6, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002546, "lon": 23.7001514, "speed": 9.44, "climb": 3.49, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 1.5, "tgt": {"e": 13.4, "n": 29.8, "alt": 40.28, "lat": 37.900268, "lon": 23.7001527}}, {"t": 5.3, "e": 14.07, "n": 28.89, "alt": 40.88, "roll": 0.1, "pitch": -0.0, "yaw": 2.9, "throttle": 0.6, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002595, "lon": 23.7001602, "speed": 9.44, "climb": 3.49, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 1.2, "tgt": {"e": 13.85, "n": 29.95, "alt": 40.42, "lat": 37.9002693, "lon": 23.7001578}}, {"t": 5.4, "e": 14.8, "n": 29.43, "alt": 41.2, "roll": -14.8, "pitch": -0.0, "yaw": -6.0, "throttle": 0.584, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002644, "lon": 23.7001685, "speed": 8.99, "climb": 3.09, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 1.1, "tgt": {"e": 14.3, "n": 30.1, "alt": 40.56, "lat": 37.9002707, "lon": 23.700163}}, {"t": 5.5, "e": 15.48, "n": 29.97, "alt": 41.48, "roll": -22.3, "pitch": -0.0, "yaw": -15.0, "throttle": 0.568, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002692, "lon": 23.7001762, "speed": 8.5, "climb": 2.69, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 1.1, "tgt": {"e": 14.75, "n": 30.25, "alt": 40.7, "lat": 37.900272, "lon": 23.7001681}}, {"t": 5.6, "e": 16.11, "n": 30.5, "alt": 41.72, "roll": -17.3, "pitch": 0.0, "yaw": -24.0, "throttle": 0.552, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.900274, "lon": 23.7001834, "speed": 8.25, "climb": 2.29, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 1.3, "tgt": {"e": 15.2, "n": 30.4, "alt": 40.84, "lat": 37.9002734, "lon": 23.7001732}}, {"t": 5.7, "e": 16.75, "n": 31.02, "alt": 41.92, "roll": -8.6, "pitch": 0.0, "yaw": -33.0, "throttle": 0.536, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002787, "lon": 23.7001907, "speed": 8.25, "climb": 1.89, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 1.5, "tgt": {"e": 15.65, "n": 30.55, "alt": 40.98, "lat": 37.9002747, "lon": 23.7001784}}, {"t": 5.8, "e": 17.38, "n": 31.56, "alt": 42.08, "roll": -4.3, "pitch": 0.0, "yaw": -42.0, "throttle": 0.52, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002835, "lon": 23.7001979, "speed": 8.25, "climb": 1.49, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 1.8, "tgt": {"e": 16.1, "n": 30.7, "alt": 41.12, "lat": 37.9002761, "lon": 23.7001835}}, {"t": 5.9, "e": 18.02, "n": 32.08, "alt": 42.22, "roll": -2.1, "pitch": 0.0, "yaw": -51.0, "throttle": 0.514, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9002882, "lon": 23.7002051, "speed": 8.25, "climb": 1.36, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 2.1, "tgt": {"e": 16.55, "n": 30.85, "alt": 41.26, "lat": 37.9002774, "lon": 23.7001886}}, {"t": 6.0, "e": 18.65, "n": 32.62, "alt": 42.35, "roll": -1.1, "pitch": -1.1, "yaw": -60.0, "throttle": 0.515, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": 7, "phase": "ENGAGE", "mode": "", "lat": 37.900293, "lon": 23.7002123, "speed": 8.24, "climb": 1.37, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 2.5, "tgt": {"e": 17.0, "n": 31.0, "alt": 41.4, "lat": 37.9002788, "lon": 23.7001937}}, {"t": 6.1, "e": 19.24, "n": 33.17, "alt": 42.49, "roll": -0.5, "pitch": -18.0, "yaw": -69.0, "throttle": 0.515, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.900298, "lon": 23.700219, "speed": 8.01, "climb": 1.37, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 2.8, "tgt": {"e": 17.45, "n": 31.15, "alt": 41.54, "lat": 37.9002801, "lon": 23.7001989}}, {"t": 6.2, "e": 19.77, "n": 33.74, "alt": 42.63, "roll": -2.7, "pitch": -22.8, "yaw": -78.0, "throttle": 0.515, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003031, "lon": 23.7002251, "speed": 7.72, "climb": 1.37, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 3.2, "tgt": {"e": 17.9, "n": 31.3, "alt": 41.68, "lat": 37.9002815, "lon": 23.700204}}, {"t": 6.3, "e": 20.26, "n": 34.31, "alt": 42.76, "roll": -6.4, "pitch": -22.6, "yaw": -87.0, "throttle": 0.515, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003082, "lon": 23.7002306, "speed": 7.36, "climb": 1.37, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 3.5, "tgt": {"e": 18.35, "n": 31.45, "alt": 41.82, "lat": 37.9002828, "lon": 23.7002091}}, {"t": 6.4, "e": 20.7, "n": 34.85, "alt": 42.9, "roll": -8.9, "pitch": -21.8, "yaw": -96.0, "throttle": 0.514, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003131, "lon": 23.7002357, "speed": 6.98, "climb": 1.36, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 3.8, "tgt": {"e": 18.8, "n": 31.6, "alt": 41.96, "lat": 37.9002842, "lon": 23.7002143}}, {"t": 6.5, "e": 21.12, "n": 35.38, "alt": 43.03, "roll": -10.1, "pitch": -21.0, "yaw": -105.0, "throttle": 0.514, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003178, "lon": 23.7002404, "speed": 6.58, "climb": 1.35, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 4.1, "tgt": {"e": 19.25, "n": 31.75, "alt": 42.1, "lat": 37.9002855, "lon": 23.7002194}}, {"t": 6.6, "e": 21.5, "n": 35.88, "alt": 43.17, "roll": -10.8, "pitch": -20.3, "yaw": -114.0, "throttle": 0.514, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003223, "lon": 23.7002448, "speed": 6.18, "climb": 1.34, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 4.4, "tgt": {"e": 19.7, "n": 31.9, "alt": 42.24, "lat": 37.9002869, "lon": 23.7002245}}, {"t": 6.7, "e": 21.86, "n": 36.35, "alt": 43.3, "roll": -11.1, "pitch": -19.8, "yaw": -123.0, "throttle": 0.513, "box": false, "ex": 0.0, "ey": 0.0, "bw": 0.0, "bh": 0.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003265, "lon": 23.7002489, "speed": 5.78, "climb": 1.33, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 4.7, "tgt": {"e": 20.15, "n": 32.05, "alt": 42.38, "lat": 37.9002882, "lon": 23.7002297}}, {"t": 6.8, "e": 22.22, "n": 36.78, "alt": 43.45, "roll": -11.2, "pitch": -9.7, "yaw": -132.0, "throttle": 0.521, "box": true, "ex": -284.2, "ey": 107.5, "bw": 32.5, "bh": 32.5, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003304, "lon": 23.700253, "speed": 5.69, "climb": 1.53, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 4.9, "tgt": {"e": 20.6, "n": 32.2, "alt": 42.52, "lat": 37.9002896, "lon": 23.7002348}}, {"t": 6.9, "e": 22.56, "n": 37.19, "alt": 43.61, "roll": -9.1, "pitch": -17.6, "yaw": -141.0, "throttle": 0.521, "box": true, "ex": -193.4, "ey": 53.2, "bw": 31.1, "bh": 31.1, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003341, "lon": 23.7002568, "speed": 5.21, "climb": 1.52, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.1, "tgt": {"e": 21.05, "n": 32.35, "alt": 42.66, "lat": 37.9002909, "lon": 23.7002399}}, {"t": 7.0, "e": 22.89, "n": 37.56, "alt": 43.73, "roll": -10.1, "pitch": -19.2, "yaw": -150.0, "throttle": 0.505, "box": true, "ex": -120.8, "ey": 35.1, "bw": 30.2, "bh": 30.2, "fw": 640, "fh": 480, "label": 8, "phase": "ENGAGE", "mode": "", "lat": 37.9003374, "lon": 23.7002606, "speed": 4.85, "climb": 1.12, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.3, "tgt": {"e": 21.5, "n": 32.5, "alt": 42.8, "lat": 37.9002923, "lon": 23.700245}}, {"t": 7.1, "e": 23.23, "n": 37.87, "alt": 43.81, "roll": -16.1, "pitch": -19.6, "yaw": -159.0, "throttle": 0.489, "box": true, "ex": -41.3, "ey": 25.8, "bw": 29.5, "bh": 29.5, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003402, "lon": 23.7002645, "speed": 4.63, "climb": 0.72, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.4, "tgt": {"e": 21.95, "n": 32.65, "alt": 42.94, "lat": 37.9002936, "lon": 23.7002502}}, {"t": 7.2, "e": 23.61, "n": 38.15, "alt": 43.85, "roll": -22.9, "pitch": -19.6, "yaw": -162.7, "throttle": 0.473, "box": true, "ex": -1.9, "ey": 25.6, "bw": 29.0, "bh": 29.0, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003427, "lon": 23.7002688, "speed": 4.65, "climb": 0.32, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.5, "tgt": {"e": 22.4, "n": 32.8, "alt": 43.08, "lat": 37.900295, "lon": 23.7002553}}, {"t": 7.3, "e": 24.01, "n": 38.37, "alt": 43.85, "roll": -8.8, "pitch": -19.0, "yaw": -161.8, "throttle": 0.457, "box": true, "ex": -43.9, "ey": 18.1, "bw": 28.8, "bh": 28.8, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003447, "lon": 23.7002733, "speed": 4.4, "climb": -0.08, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.5, "tgt": {"e": 22.85, "n": 32.95, "alt": 43.22, "lat": 37.9002963, "lon": 23.7002604}}, {"t": 7.4, "e": 24.4, "n": 38.56, "alt": 43.85, "roll": -9.1, "pitch": -18.6, "yaw": -164.8, "throttle": 0.457, "box": true, "ex": -19.3, "ey": 6.9, "bw": 28.7, "bh": 28.7, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003464, "lon": 23.7002778, "speed": 4.34, "climb": -0.08, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.5, "tgt": {"e": 23.3, "n": 33.1, "alt": 43.36, "lat": 37.9002977, "lon": 23.7002656}}, {"t": 7.5, "e": 24.8, "n": 38.73, "alt": 43.85, "roll": -2.0, "pitch": -18.0, "yaw": -165.2, "throttle": 0.457, "box": true, "ex": -33.4, "ey": 5.1, "bw": 28.7, "bh": 28.7, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003479, "lon": 23.7002823, "speed": 4.14, "climb": -0.08, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.5, "tgt": {"e": 23.75, "n": 33.25, "alt": 43.5, "lat": 37.900299, "lon": 23.7002707}}, {"t": 7.6, "e": 25.2, "n": 38.85, "alt": 43.87, "roll": -2.3, "pitch": -17.3, "yaw": -167.1, "throttle": 0.47, "box": true, "ex": -17.4, "ey": 3.0, "bw": 28.9, "bh": 28.9, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.900349, "lon": 23.7002869, "speed": 4.09, "climb": 0.25, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.5, "tgt": {"e": 24.2, "n": 33.4, "alt": 43.64, "lat": 37.9003004, "lon": 23.7002758}}, {"t": 7.7, "e": 25.6, "n": 38.95, "alt": 43.91, "roll": 1.4, "pitch": -16.8, "yaw": -167.6, "throttle": 0.47, "box": true, "ex": -24.7, "ey": -5.0, "bw": 29.3, "bh": 29.3, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003499, "lon": 23.7002914, "speed": 3.96, "climb": 0.25, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.4, "tgt": {"e": 24.65, "n": 33.55, "alt": 43.78, "lat": 37.9003017, "lon": 23.7002809}}, {"t": 7.8, "e": 25.99, "n": 39.02, "alt": 43.95, "roll": 3.3, "pitch": -16.3, "yaw": -168.7, "throttle": 0.476, "box": true, "ex": -23.2, "ey": -9.7, "bw": 29.8, "bh": 29.8, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003505, "lon": 23.7002959, "speed": 3.84, "climb": 0.41, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.3, "tgt": {"e": 25.1, "n": 33.7, "alt": 43.92, "lat": 37.9003031, "lon": 23.7002861}}, {"t": 7.9, "e": 26.39, "n": 39.06, "alt": 44.02, "roll": 4.2, "pitch": -15.8, "yaw": -169.4, "throttle": 0.492, "box": true, "ex": -25.0, "ey": -6.7, "bw": 30.4, "bh": 30.4, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003509, "lon": 23.7003004, "speed": 3.76, "climb": 0.81, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.2, "tgt": {"e": 25.55, "n": 33.85, "alt": 44.06, "lat": 37.9003044, "lon": 23.7002912}}, {"t": 8.0, "e": 26.76, "n": 39.07, "alt": 44.13, "roll": 4.7, "pitch": -15.4, "yaw": -169.8, "throttle": 0.508, "box": true, "ex": -28.9, "ey": -9.2, "bw": 31.3, "bh": 31.3, "fw": 640, "fh": 480, "label": 9, "phase": "ENGAGE", "mode": "", "lat": 37.900351, "lon": 23.7003047, "speed": 3.69, "climb": 1.21, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 5.1, "tgt": {"e": 26.0, "n": 34.0, "alt": 44.2, "lat": 37.9003058, "lon": 23.7002963}}, {"t": 8.1, "e": 27.15, "n": 39.06, "alt": 44.27, "roll": 4.9, "pitch": -15.4, "yaw": -170.2, "throttle": 0.516, "box": true, "ex": -33.2, "ey": -11.8, "bw": 32.4, "bh": 32.4, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003509, "lon": 23.7003091, "speed": 3.66, "climb": 1.41, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 4.9, "tgt": {"e": 26.45, "n": 34.15, "alt": 44.34, "lat": 37.9003071, "lon": 23.7003015}}, {"t": 8.2, "e": 27.52, "n": 39.02, "alt": 44.42, "roll": 5.0, "pitch": -15.3, "yaw": -170.6, "throttle": 0.518, "box": true, "ex": -36.3, "ey": -6.2, "bw": 33.7, "bh": 33.7, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003505, "lon": 23.7003133, "speed": 3.64, "climb": 1.45, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 4.7, "tgt": {"e": 26.9, "n": 34.3, "alt": 44.48, "lat": 37.9003085, "lon": 23.7003066}}, {"t": 8.3, "e": 27.9, "n": 38.95, "alt": 44.56, "roll": 5.1, "pitch": -15.3, "yaw": -171.2, "throttle": 0.521, "box": true, "ex": -37.4, "ey": -5.5, "bw": 35.5, "bh": 35.5, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003499, "lon": 23.7003176, "speed": 3.65, "climb": 1.52, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 4.5, "tgt": {"e": 27.35, "n": 34.45, "alt": 44.62, "lat": 37.9003098, "lon": 23.7003117}}, {"t": 8.4, "e": 28.27, "n": 38.85, "alt": 44.7, "roll": 5.1, "pitch": -15.4, "yaw": -171.9, "throttle": 0.521, "box": true, "ex": -35.8, "ey": -10.8, "bw": 37.6, "bh": 37.6, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.900349, "lon": 23.7003218, "speed": 3.69, "climb": 1.52, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 4.2, "tgt": {"e": 27.8, "n": 34.6, "alt": 44.76, "lat": 37.9003112, "lon": 23.7003168}}, {"t": 8.5, "e": 28.63, "n": 38.73, "alt": 44.85, "roll": 5.1, "pitch": -15.4, "yaw": -172.9, "throttle": 0.518, "box": true, "ex": -32.0, "ey": -7.8, "bw": 40.3, "bh": 40.3, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003479, "lon": 23.7003259, "speed": 3.75, "climb": 1.46, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 4.0, "tgt": {"e": 28.25, "n": 34.75, "alt": 44.9, "lat": 37.9003125, "lon": 23.700322}}, {"t": 8.6, "e": 29.0, "n": 38.57, "alt": 45.01, "roll": 5.1, "pitch": -15.3, "yaw": -174.0, "throttle": 0.525, "box": true, "ex": -28.2, "ey": -3.0, "bw": 43.8, "bh": 43.8, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003465, "lon": 23.7003301, "speed": 3.83, "climb": 1.63, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 3.6, "tgt": {"e": 28.7, "n": 34.9, "alt": 45.04, "lat": 37.9003139, "lon": 23.7003271}}, {"t": 8.7, "e": 29.36, "n": 38.38, "alt": 45.16, "roll": 5.1, "pitch": -15.4, "yaw": -175.2, "throttle": 0.525, "box": true, "ex": -26.0, "ey": -6.8, "bw": 48.2, "bh": 48.2, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003448, "lon": 23.7003342, "speed": 3.94, "climb": 1.63, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 3.3, "tgt": {"e": 29.15, "n": 35.05, "alt": 45.18, "lat": 37.9003152, "lon": 23.7003322}}, {"t": 8.8, "e": 29.72, "n": 38.17, "alt": 45.3, "roll": 3.1, "pitch": -15.6, "yaw": -176.6, "throttle": 0.513, "box": true, "ex": -20.9, "ey": -9.8, "bw": 54.3, "bh": 54.3, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003429, "lon": 23.7003383, "speed": 4.14, "climb": 1.32, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 2.9, "tgt": {"e": 29.6, "n": 35.2, "alt": 45.32, "lat": 37.9003166, "lon": 23.7003374}}, {"t": 8.9, "e": 30.09, "n": 37.94, "alt": 45.45, "roll": 2.1, "pitch": -15.4, "yaw": -177.5, "throttle": 0.524, "box": true, "ex": -25.6, "ey": -1.9, "bw": 62.6, "bh": 62.6, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003408, "lon": 23.7003425, "speed": 4.34, "climb": 1.61, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 2.5, "tgt": {"e": 30.05, "n": 35.35, "alt": 45.46, "lat": 37.9003179, "lon": 23.7003425}}, {"t": 9.0, "e": 30.47, "n": 37.67, "alt": 45.6, "roll": -5.1, "pitch": -15.5, "yaw": -178.9, "throttle": 0.523, "box": true, "ex": -13.3, "ey": -5.8, "bw": 74.9, "bh": 74.9, "fw": 640, "fh": 480, "label": 10, "phase": "ENGAGE", "mode": "", "lat": 37.9003384, "lon": 23.7003469, "speed": 4.73, "climb": 1.57, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 2.1, "tgt": {"e": 30.5, "n": 35.5, "alt": 45.6, "lat": 37.9003193, "lon": 23.7003476}}, {"t": 9.1, "e": 30.87, "n": 37.37, "alt": 45.74, "roll": 0.0, "pitch": -15.7, "yaw": -179.0, "throttle": 0.51, "box": true, "ex": -47.4, "ey": -9.4, "bw": 94.7, "bh": 94.7, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003357, "lon": 23.7003514, "speed": 4.9, "climb": 1.26, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 1.7, "tgt": {"e": 30.95, "n": 35.65, "alt": 45.74, "lat": 37.9003206, "lon": 23.7003527}}, {"t": 9.2, "e": 31.25, "n": 37.07, "alt": 45.86, "roll": 0.0, "pitch": -7.8, "yaw": 174.5, "throttle": 0.51, "box": true, "ex": -30.4, "ey": 61.3, "bw": 128.8, "bh": 128.8, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.900333, "lon": 23.7003558, "speed": 4.9, "climb": 1.26, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 1.2, "tgt": {"e": 31.4, "n": 35.8, "alt": 45.88, "lat": 37.900322, "lon": 23.7003579}}, {"t": 9.3, "e": 31.64, "n": 36.76, "alt": 45.99, "roll": -0.0, "pitch": -3.9, "yaw": 168.4, "throttle": 0.51, "box": true, "ex": -59.9, "ey": 84.7, "bw": 197.1, "bh": 197.1, "fw": 640, "fh": 480, "label": null, "phase": "ENGAGE", "mode": "", "lat": 37.9003302, "lon": 23.7003602, "speed": 4.9, "climb": 1.26, "fix": null, "sats": null, "battery_v": null, "battery_pct": null, "range": 0.8, "tgt": {"e": 31.85, "n": 35.95, "alt": 46.02, "lat": 37.9003233, "lon": 23.700363}}];
+const canvas = document.getElementById("view");
+const ctx = canvas.getContext("2d");
+const tile = document.getElementById("frame");
+const cardtile = document.getElementById("cardimg");
+const cardtag = document.getElementById("cardtag");
+const cardnote = document.getElementById("cardnote");
+const readout = document.getElementById("readout");
+let camYaw = 0.9, camPitch = 0.62, dist = 1.2, selected = 0, noseM = 2;
+let cx0 = 0, cy0 = 0, cz0 = 0, half = 10, floorZ = 0;
+function fit() {
+  let minE = 1e9, maxE = -1e9, minN = 1e9, maxN = -1e9, minA = 1e9, maxA = -1e9;
+  function take(e, n, a) {
+    minE = Math.min(minE, e); maxE = Math.max(maxE, e);
+    minN = Math.min(minN, n); maxN = Math.max(maxN, n);
+    minA = Math.min(minA, a); maxA = Math.max(maxA, a);
+  }
+  FLIGHT.forEach(p => take(p.e, p.n, p.alt));
+  cx0 = (minE + maxE) / 2;
+  cy0 = (minN + maxN) / 2;
+  cz0 = (minA + maxA) / 2;
+  half = Math.max(maxE - minE, maxN - minN, maxA - minA, 8) / 2;
+  floorZ = minA;
+  noseM = Math.max(1.2, half * 0.16);
+}
+function resize() {
+  canvas.width = canvas.clientWidth;
+  canvas.height = canvas.clientHeight;
+  draw();
+}
+function projectENU(e, n, alt) {
+  const x = e - cx0, y = n - cy0, z = alt - cz0;
+  const cyaw = Math.cos(camYaw), syaw = Math.sin(camYaw);
+  const x1 = cyaw * x + syaw * y;
+  const y1 = -syaw * x + cyaw * y;
+  const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+  const camDist = Math.max(half, 4) * 2.5 * dist;
+  const depth = y1 * cp - z * sp + camDist;
+  const right = x1;
+  const up = y1 * sp + z * cp;
+  const focal = canvas.height * 0.38 * camDist / Math.max(half, 1);
+  const s = focal / Math.max(depth, camDist * 0.18);
+  return [canvas.width * 0.5 + right * s, canvas.height * 0.52 - up * s, depth];
+}
+function project(p) { return projectENU(p.e, p.n, p.alt); }
+function color(t) {
+  const u = t == null ? 0.4 : Math.max(0, Math.min(1, t));
+  const g = Math.round(40 + 150 * u);
+  return "rgb(20," + g + ",160)";
+}
+function strokeFarFirst(segments) {
+  segments.sort((a, b) => b.depth - a.depth);
+  segments.forEach(s => {
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.lw;
+    ctx.beginPath();
+    ctx.moveTo(s.a[0], s.a[1]);
+    ctx.lineTo(s.b[0], s.b[1]);
+    ctx.stroke();
+  });
+}
+function draw() {
+  if (!canvas.width || !canvas.height) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  let minE = 1e9, maxE = -1e9, minN = 1e9, maxN = -1e9;
+  FLIGHT.forEach(p => {
+    minE = Math.min(minE, p.e); maxE = Math.max(maxE, p.e);
+    minN = Math.min(minN, p.n); maxN = Math.max(maxN, p.n);
+  });
+  const span = Math.max(maxE - minE, maxN - minN, 8);
+  const step = span > 40 ? 10 : (span > 16 ? 5 : 2);
+  const grid = [];
+  const e0 = Math.floor(minE / step) * step, e1 = Math.ceil(maxE / step) * step;
+  const n0 = Math.floor(minN / step) * step, n1 = Math.ceil(maxN / step) * step;
+  for (let e = e0; e <= e1 + 1e-6; e += step) {
+    const a = projectENU(e, n0, floorZ), b = projectENU(e, n1, floorZ);
+    grid.push({a, b, depth: (a[2] + b[2]) / 2, color: "#d5d8dc", lw: 1});
+  }
+  for (let n = n0; n <= n1 + 1e-6; n += step) {
+    const a = projectENU(e0, n, floorZ), b = projectENU(e1, n, floorZ);
+    grid.push({a, b, depth: (a[2] + b[2]) / 2, color: "#d5d8dc", lw: 1});
+  }
+  strokeFarFirst(grid);
+  const drops = [];
+  FLIGHT.forEach(p => {
+    if (p.label == null) return;
+    const a = project(p), b = projectENU(p.e, p.n, floorZ);
+    drops.push({a, b, depth: (a[2] + b[2]) / 2, color: "rgba(90,100,110,0.45)", lw: 1});
+  });
+  strokeFarFirst(drops);
+  const path = [];
+  for (let i = 0; i < FLIGHT.length - 1; i++) {
+    const a = project(FLIGHT[i]), b = project(FLIGHT[i + 1]);
+    const pilot = (FLIGHT[i].mode || "") === "ACRO";
+    const seen = FLIGHT[i].box || FLIGHT[i + 1].box;
+    const hue = pilot ? "#E6B000" : (seen ? "#c0392b" : color(FLIGHT[i].throttle));
+    path.push({a, b, depth: (a[2] + b[2]) / 2, color: hue, lw: pilot ? 3.2 : (seen ? 3 : 2.6)});
+  }
+  strokeFarFirst(path);
+  ctx.strokeStyle = "#111";
+  ctx.fillStyle = "#111";
+  ctx.lineWidth = 1.4;
+  const noseStep = Math.max(1, Math.floor(FLIGHT.length / 14));
+  for (let i = 0; i < FLIGHT.length; i += noseStep) {
+    const p = FLIGHT[i];
+    const yaw = p.yaw * Math.PI / 180;
+    const tip = projectENU(p.e + Math.sin(yaw) * noseM, p.n + Math.cos(yaw) * noseM, p.alt);
+    const base = project(p);
+    ctx.beginPath();
+    ctx.moveTo(base[0], base[1]);
+    ctx.lineTo(tip[0], tip[1]);
+    ctx.stroke();
+    const dx = tip[0] - base[0], dy = tip[1] - base[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    const head = Math.max(8, Math.min(14, len * 0.42));
+    const px = -uy, py = ux;
+    ctx.beginPath();
+    ctx.moveTo(tip[0], tip[1]);
+    ctx.lineTo(tip[0] - ux * head + px * head * 0.42, tip[1] - uy * head + py * head * 0.42);
+    ctx.lineTo(tip[0] - ux * head - px * head * 0.42, tip[1] - uy * head - py * head * 0.42);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = "#111";
+  FLIGHT.forEach(p => {
+    if (p.label == null) return;
+    const q = project(p);
+    ctx.beginPath();
+    ctx.arc(q[0], q[1], 2.6, 0, 7);
+    ctx.fill();
+  });
+  const s = project(FLIGHT[0]), end = project(FLIGHT[FLIGHT.length - 1]);
+  ctx.fillStyle = "#1e8e3e"; ctx.beginPath(); ctx.arc(s[0], s[1], 5, 0, 7); ctx.fill();
+  ctx.fillStyle = "#1c2833"; ctx.beginPath(); ctx.arc(end[0], end[1], 5, 0, 7); ctx.fill();
+  const sel = project(FLIGHT[selected]);
+  ctx.strokeStyle = "#e67e22"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(sel[0], sel[1], 7, 0, 7); ctx.stroke();
+  ctx.font = "bold 13px sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "bottom";
+  const placed = [];
+  FLIGHT.forEach(p => {
+    if (p.label == null) return;
+    const q = project(p);
+    const x = q[0] + 7, y = q[1] - 3;
+    if (placed.some(d => (d[0] - x) ** 2 + (d[1] - y) ** 2 < 225)) return;
+    placed.push([x, y]);
+    const text = String(p.label);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255,255,255,0.94)";
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = "#111";
+    ctx.fillText(text, x, y);
+  });
+  const origin = [58, canvas.height - 58];
+  function axis(x, y, z, name, hue) {
+    const cyaw = Math.cos(camYaw), syaw = Math.sin(camYaw);
+    const x1 = cyaw * x + syaw * y;
+    const y1 = -syaw * x + cyaw * y;
+    const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+    const right = x1, up = y1 * sp + z * cp;
+    const tip = [origin[0] + right * 34, origin[1] - up * 34];
+    ctx.strokeStyle = hue; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(origin[0], origin[1]); ctx.lineTo(tip[0], tip[1]); ctx.stroke();
+    ctx.fillStyle = hue; ctx.font = "12px sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText(name, tip[0] + 3, tip[1]);
+  }
+  axis(1, 0, 0, "E", "#1a5276");
+  axis(0, 1, 0, "N", "#196f3d");
+  axis(0, 0, 1, "up", "#922b21");
+}
+function boxes() {
+  const out = [];
+  FLIGHT.forEach((p, i) => { if (p.box) out.push(i); });
+  return out;
+}
+function drawTile(el, p) {
+  if (!p || !p.box) {
+    el.classList.remove("on");
+    return;
+  }
+  const fw = p.fw || 640, fh = p.fh || 640;
+  const scale = 160 / fw;
+  const w = 160, h = Math.max(2, Math.round(fh * scale));
+  el.width = w;
+  el.height = h;
+  const g = el.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, w, h);
+  const cx = fw * 0.5 * scale, cy = fh * 0.5 * scale;
+  g.strokeStyle = "#000";
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(cx - 7, cy); g.lineTo(cx + 7, cy);
+  g.moveTo(cx, cy - 7); g.lineTo(cx, cy + 7);
+  g.stroke();
+  const boxCx = (fw * 0.5 + p.ex) * scale;
+  const boxCy = (fh * 0.5 + p.ey) * scale;
+  const halfW = Math.max(1, p.bw * scale * 0.5);
+  const halfH = Math.max(1, p.bh * scale * 0.5);
+  g.lineWidth = 2;
+  g.strokeRect(boxCx - halfW, boxCy - halfH, halfW * 2, halfH * 2);
+  el.classList.add("on");
+}
+function show(i) {
+  selected = i;
+  const p = FLIGHT[i];
+  const thr = p.throttle == null ? "-" : p.throttle.toFixed(2);
+  const name = p.label == null ? "" : String(p.label);
+  cardtag.textContent = name || ("t " + p.t.toFixed(1) + " s");
+  drawTile(cardtile, p);
+  drawTile(tile, p);
+  const where = p.box
+    ? ("box " + p.ex.toFixed(0) + " px right, " + p.ey.toFixed(0) + " px down from center")
+    : "no detection";
+  const gps = (p.lat == null || p.lon == null) ? "" : (p.lat.toFixed(7) + ", " + p.lon.toFixed(7));
+  const speed = p.speed == null ? "" : (p.speed.toFixed(1) + " m/s");
+  const climb = p.climb == null ? "" : ((p.climb >= 0 ? "+" : "") + p.climb.toFixed(1) + " m/s climb");
+  cardnote.textContent = (p.mode ? p.mode + "\n" : "")
+    + (p.phase ? p.phase + "\n" : "")
+    + (gps ? gps + "\n" : "")
+    + where + "\n"
+    + "t " + p.t.toFixed(2) + " s"
+    + (speed ? "   " + speed : "")
+    + (climb ? "\n" + climb : "");
+  const lines = [];
+  if (name) lines.push(name);
+  if (p.mode) lines.push(p.mode);
+  if (p.phase) lines.push(p.phase);
+  lines.push("t " + p.t.toFixed(2) + " s");
+  if (gps) lines.push("gps " + gps);
+  if (p.fix != null || p.sats != null) {
+    lines.push("fix " + (p.fix == null ? "-" : p.fix) + "   sats " + (p.sats == null ? "-" : p.sats));
+  }
+  lines.push("north " + p.n.toFixed(1) + " m   east " + p.e.toFixed(1) + " m   alt " + p.alt.toFixed(1) + " m");
+  if (speed || climb) lines.push([speed, climb].filter(Boolean).join("   "));
+  lines.push("roll " + p.roll.toFixed(1) + "°   pitch " + p.pitch.toFixed(1) + "°   yaw " + p.yaw.toFixed(1) + "°");
+  lines.push("throttle " + thr);
+  if (p.battery_v != null) lines.push("battery " + p.battery_v.toFixed(2) + " V" + (p.battery_pct == null ? "" : "   " + p.battery_pct.toFixed(0) + "%"));
+  if (p.range != null) lines.push("range " + p.range.toFixed(1) + " m");
+  lines.push(where);
+  readout.textContent = lines.join("\n");
+  draw();
+}
+function nearest(mx, my) {
+  const proj = FLIGHT.map(project);
+  let best = 0, bestD = 1e18;
+  for (let i = 0; i < proj.length; i++) {
+    const d = (proj[i][0] - mx) ** 2 + (proj[i][1] - my) ** 2;
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  for (let i = 0; i < proj.length - 1; i++) {
+    const a = proj[i], b = proj[i + 1];
+    const vx = b[0] - a[0], vy = b[1] - a[1];
+    const len2 = vx * vx + vy * vy || 1;
+    let u = ((mx - a[0]) * vx + (my - a[1]) * vy) / len2;
+    u = Math.max(0, Math.min(1, u));
+    const x = a[0] + u * vx, y = a[1] + u * vy;
+    const d = (x - mx) ** 2 + (y - my) ** 2;
+    if (d < bestD) { bestD = d; best = (u < 0.5 ? i : i + 1); }
+  }
+  return {i: best, d: Math.sqrt(bestD)};
+}
+let dragging = false, lx = 0, ly = 0;
+canvas.addEventListener("pointerdown", ev => { dragging = true; lx = ev.clientX; ly = ev.clientY; canvas.setPointerCapture(ev.pointerId); });
+canvas.addEventListener("pointerup", () => { dragging = false; });
+canvas.addEventListener("pointermove", ev => {
+  const r = canvas.getBoundingClientRect();
+  if (dragging) {
+    camYaw += (ev.clientX - lx) * 0.008;
+    camPitch = Math.max(0.15, Math.min(1.35, camPitch + (ev.clientY - ly) * 0.006));
+    lx = ev.clientX; ly = ev.clientY;
+    draw();
+    return;
+  }
+  const hit = nearest(ev.clientX - r.left, ev.clientY - r.top);
+  if (hit.d <= 26 && hit.i !== selected) show(hit.i);
+});
+canvas.addEventListener("wheel", ev => {
+  ev.preventDefault();
+  dist = Math.max(0.55, Math.min(3.6, dist * (ev.deltaY > 0 ? 1.08 : 0.92)));
+  draw();
+}, {passive: false});
+canvas.addEventListener("click", ev => {
+  const r = canvas.getBoundingClientRect();
+  const hit = nearest(ev.clientX - r.left, ev.clientY - r.top);
+  if (hit.d <= 26) show(hit.i);
+});
+document.getElementById("prev").onclick = () => {
+  const ids = boxes().filter(i => i < selected);
+  show(ids.length ? ids[ids.length - 1] : selected);
+};
+document.getElementById("next").onclick = () => {
+  const ids = boxes().filter(i => i > selected);
+  show(ids.length ? ids[0] : selected);
+};
+window.addEventListener("resize", resize);
+fit();
+const start = parseInt(String(location.hash || "").replace("#", ""), 10);
+show(Number.isFinite(start) && start >= 0 && start < FLIGHT.length ? start : 0);
+resize();
+</script>
+</body>
+</html>

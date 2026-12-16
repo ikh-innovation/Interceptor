@@ -58,6 +58,32 @@ def ne(lat, lon):
     return n, e
 
 
+def apply_sight(sight, elapsed, case):
+    """Optional harder camera: blank intervals, box-size error, pixel jitter.
+
+    The nominal cases pass none of these, so they stay on the plain projection.
+    """
+    if sight is None:
+        return None
+    for lo, hi in case.get("blind", ()):
+        if lo <= elapsed <= hi:
+            return None
+    scale = case.get("bw_scale", 1.0)
+    jitter = case.get("bw_jitter", 0.0)
+    pix = case.get("pix", 0.0)
+    if scale == 1.0 and jitter == 0.0 and pix == 0.0:
+        return sight
+    sight = dict(sight)
+    if scale != 1.0 or jitter:
+        wobble = 1.0 + jitter * math.sin(elapsed * 37.0)
+        sight["bw"] = max(1.5, sight["bw"] * scale * wobble)
+        sight["bh"] = sight["bw"]
+    if pix:
+        sight["ex"] += pix * math.sin(elapsed * 23.0)
+        sight["ey"] += pix * math.cos(elapsed * 19.0)
+    return sight
+
+
 def dist3(a, b):
     return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
 
@@ -90,6 +116,11 @@ def _camera_vibration(t):
     az = math.radians(0.40) * math.sin(2.0 * math.pi * 9.0 * t)
     el = math.radians(0.30) * math.sin(2.0 * math.pi * 13.0 * t)
     return az, el
+
+
+def _default_wind(t):
+    """East wind of about 2 m/s, with a slow gust. North component is zero."""
+    return (0.0, 2.0 + 0.5 * math.sin(t * 1.3))
 
 
 def project(craft, tgt, t=0.0):
@@ -130,6 +161,7 @@ class Craft:
         self.prev_vn = self.prev_ve = 0.0
         self.yaw = self.pitch = self.roll = 0.0
         self.t = 0.0
+        self.wind = _default_wind
         self.command = ("pos", 0.0, 0.0, 40.0, 0.0)
         self.params = {
             "WPNAV_SPEED": 2000.0,
@@ -160,11 +192,11 @@ class Craft:
         self.vn += clamp(vn_d - self.vn, -a_xy * dt, a_xy * dt)
         self.ve += clamp(ve_d - self.ve, -a_xy * dt, a_xy * dt)
         self.vd += clamp(vd_d - self.vd, -a_z * dt, a_z * dt)
-        # Light wind toward the east, with a slow gust. Drag is small enough
-        # that a 1 m/s² position hold can still reject it. The lean is real.
-        wind_e = 2.0 + 0.5 * math.sin(self.t * 1.3)
+        # Drag toward the wind. The default is a light east wind. A 1 m/s²
+        # position hold can still reject that. The lean is real.
+        wind_n, wind_e = self.wind(self.t)
         drag = 0.22
-        self.vn += drag * (0.0 - self.vn) * dt
+        self.vn += drag * (wind_n - self.vn) * dt
         self.ve += drag * (wind_e - self.ve) * dt
         self.t += dt
         sp = math.hypot(self.vn, self.ve)
@@ -258,6 +290,8 @@ def _arm(wt, fc, mission, search):
 
 def run_case(auto, case, seconds=28.0):
     craft = Craft()
+    if case.get("wind") is not None:
+        craft.wind = case["wind"]
     fc = SimFC(craft)
     mission = type("M", (), {"fence": None, "_fence_state": (None, None)})()
     wt = WifiTarget()
@@ -308,6 +342,7 @@ def run_case(auto, case, seconds=28.0):
         wt.set_target(lat, lon, search[2])
         wt._target_t = t
         sight = project(craft, tgt, elapsed) if elapsed + 1e-9 >= see_after else None
+        sight = apply_sight(sight, elapsed, case)
         wt.keep_fc(t, fc)
         if sight is not None:
             if acquire_t is None:

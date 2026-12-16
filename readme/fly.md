@@ -26,7 +26,16 @@ The tracker prints `drone API http://<jetson-ip>:8080/`. Check it on the Jetson:
 
 ```bash
 curl --fail http://127.0.0.1:8080/hello
+python3 src/tests/ready.py
 ```
+
+`ready.py` is the pre-flight check. It does not arm, write a parameter, or
+restart the tracker. The first three layers are the desk sim: the code contract,
+the 16 nominal cases, and the harder cases (frame edge, fast cross, headwind,
+a short sight gap, a search that is already fast). The last layer reads the
+live `/state`. A desk pass is not a flight. This Jetson has no ArduCopter SITL,
+so those layers use the point-mass plant. GO only when the last line says the
+flight is ready.
 
 ## On the laptop
 
@@ -101,6 +110,34 @@ airborne; throttle down on the ground.
 
 While the drone is armed the Jetson writes a local `control_*.csv`. That file
 stays on the Jetson.
+
+## After the flight
+
+The armed log is `src/data/control_<stamp>.csv`. Run:
+
+```bash
+python3 src/flight_reconstruction.py src/data/control_<stamp>.csv
+```
+
+The first real flight lands in `flight_reconstruction/flight_1/`. The next
+lands in `flight_2/`, then `flight_3/`, and so on. Each flight has its own
+folder. `flight_reconstruction/flight_test/` is the desk example: the planner
+point is 20 m north, the drone seeks it, then auto-engage chases a target
+that crosses and climbs.
+
+The script writes `trajectory.html` and `trajectory.png` in that folder.
+`trajectory.html` is one file. The box is drawn inside the page, so you can
+send that file alone to another computer and the box is still there. Drag to
+turn the 3D view, scroll to zoom. Roll, pitch, yaw and throttle stay on the
+path. The path is numbered 1, 2, 3… once each second. Move the mouse along
+the line and that moment's box appears at the top left: a white frame, a
+black cross at the image center, and a black rectangle for the detection.
+A second with no detection shows no box. There is no camera picture in
+those frames. Each point keeps its GPS position. The path is our aircraft.
+Stretches where a box was seen are red. Stretches where the pilot
+switched to ACRO are yellow. Black arrows point the nose. The
+desk example is the seeker sim, not a flown log. The first two seconds have
+no detection.
 
 ## If the link drops
 
