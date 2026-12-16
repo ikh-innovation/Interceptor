@@ -52,9 +52,12 @@ HIT_MPS_DEFAULT = 35.0
 # 35 m/s is the chase cap. Hover throttle is 0.15, so the thrust is there.
 HIT_MPS_MIN, HIT_MPS_MAX = 5.0, 35.0
 LOCK_S_MIN, LOCK_S_MAX = 0.5, 10.0
-BANK_MAX_DEG  = 35.0     # turn limit inside ANGLE_MAX (40°)
+BANK_MAX_DEG  = 35.0     # bank the command may ask for
+ANGLE_MAX_DEG = 30.0     # this board, unless it reports another ANGLE_MAX
 LEAD_S        = 3.5      # aim the velocity where the line of sight will be
-VERT_ACCEL    = 4.0      # m/s² written to WPNAV_ACCEL_Z during a chase
+VERT_ACCEL    = 4.0      # m/s² of the command and of WPNAV_ACCEL_Z
+CMD_JERK      = 2.0      # m/s³ on the crosshair, and the WPNAV_JERK we write
+CMD_JERK_OFF  = 1.4      # m/s³ while the box is off the crosshair
 # The chase no longer estimates range from the box. The desk plant still
 # draws a 0.30 m target, so this width stays.
 TARGET_WIDTH_M = 0.30
@@ -574,12 +577,9 @@ class WifiTarget:
             self.state = "LOOK"
         if self.state != "ENGAGE":
             self.state = "LOOK"
-            if self._auto:
-                # Ceilings up now, so the speed can build during the lock.
-                # The command, not the ceiling, is what limits the pitch.
-                if self._params_saved is None:
-                    self._hold_params(self._engage_param_values())
-            else:
+            if not self._auto:
+                # Hold in place. Auto-engage waits until the chase to raise
+                # the ceilings, so a lock does not leave 35 m/s on the board.
                 self._ease_stop()
             # Start toward the target only while the box is still arriving.
             # A look that has already lost it keeps the last aim, then
@@ -663,7 +663,7 @@ class WifiTarget:
         return cmd
 
     def _command_look(self, dt):
-        """Yaw onto the box. Auto-engage off holds. On, the lock only centers."""
+        """Yaw onto the box. Auto-engage off holds. On, the lock yaws and climbs."""
         b = self.b
         pos, h = b.position(), self._rel_alt()
         sight = self._sight_now()
@@ -824,11 +824,10 @@ class WifiTarget:
             s = v_max * az_k * el_k * ramp
             vd_cap = min(8.0, v_max)
         else:
-            # Keep the speed already commanded, and creep if that is still
-            # zero. Measured speed is not the setpoint: a lag would brake the
-            # nose and carry the box out of the lens.
-            cmd_sp = math.hypot(self._vn, self._ve)
-            s = min(v_max, max(cmd_sp, 8.0))
+            # Centering. Yaw and climb only. Forward speed stays at rest, or
+            # brakes toward rest if the search was already moving. The brake
+            # uses the lens pitch below, so the nose does not toss the box out.
+            s = 0.0
             vd_cap = 6.0
         # Elevation the box would have with the nose level. Budgeting from
         # the measured elevation makes the cap collapse as soon as the nose
@@ -862,10 +861,10 @@ class WifiTarget:
         de = des_e - self._ve
         fx, fy = math.cos(yaw), math.sin(yaw)
         a_fwd = _clamp((dn * fx + de * fy) / dt, -a_up, a_down)
-        jerk = 2.0 if on_cross else 1.4
+        jerk = CMD_JERK if on_cross else CMD_JERK_OFF
         self._a_cmd += _clamp(a_fwd - self._a_cmd, -jerk * dt, jerk * dt)
         df = self._a_cmd * dt
-        a_lat = g * math.tan(math.radians(BANK_MAX_DEG))
+        a_lat = g * math.tan(math.radians(self._lean_deg()))
         dr = _clamp((-dn * fy + de * fx), -a_lat * dt, a_lat * dt)
         self._vn += df * fx - dr * fy
         self._ve += df * fy + dr * fx
@@ -885,22 +884,41 @@ class WifiTarget:
                 _clamp(el_fly, math.radians(-30.0), math.radians(30.0)))
         vd_d = min(vd_fb, vd_los) if el_fly >= 0.0 else max(vd_fb, vd_los)
         vd_d = _clamp(vd_d, -vd_cap, vd_cap)
-        a_v = 8.0
-        self._vd += _clamp(vd_d - self._vd, -a_v * dt, a_v * dt)
+        # Same 4 m/s² as WPNAV_ACCEL_Z, so PSC.DVZ can follow the packet.
+        self._vd += _clamp(vd_d - self._vd, -VERT_ACCEL * dt, VERT_ACCEL * dt)
         self._vd = _clamp(self._vd, -vd_cap, vd_cap)
         self._speed_cmd = math.hypot(self._vn, self._ve)
         b.guided_velocity(self._vn, self._ve, self._vd,
                           yaw_deg=self._yaw_toward(yaw, az, dt))
 
+    def _lean_deg(self):
+        """Bank the board will actually fly. ANGLE_MAX is centidegrees."""
+        current = getattr(self.b, "params", None) or {}
+        raw = current.get("ANGLE_MAX")
+        board = ANGLE_MAX_DEG
+        try:
+            num = float(raw)
+        except (TypeError, ValueError):
+            num = 0.0
+        if num > 90.0:
+            board = num / 100.0
+        elif num > 1.0:
+            board = num
+        if board <= 0.0:
+            board = ANGLE_MAX_DEG
+        return min(BANK_MAX_DEG, board)
+
     def _engage_param_values(self):
         """FC ceilings for this engage. The command itself may be slower."""
         hit = self._hit_mps
+        lean = self._lean_deg()
         return {
             "WPNAV_SPEED": hit * 100.0,
-            "WPNAV_ACCEL": round(100.0 * 9.80665 * math.tan(math.radians(BANK_MAX_DEG))),
+            "WPNAV_ACCEL": round(100.0 * 9.80665 * math.tan(math.radians(lean))),
             "WPNAV_SPEED_UP": min(hit, 10.0) * 100.0,
             "WPNAV_SPEED_DN": min(hit, 10.0) * 100.0,
             "WPNAV_ACCEL_Z": VERT_ACCEL * 100.0,
+            "WPNAV_JERK": CMD_JERK,
         }
 
     def _ease_stop(self):

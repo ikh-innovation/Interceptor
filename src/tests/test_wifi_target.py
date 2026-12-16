@@ -284,6 +284,20 @@ class WifiTargetTests(unittest.TestCase):
         self.assertTrue(half)
         self.assertTrue(all(down < 0.0 for down in half))
 
+    def test_centering_from_rest_keeps_the_forward_speed_down(self):
+        wt, fc, mission = _airborne()
+        wt.set_auto_engage("1")
+        wt.set_lock_s(2.0)
+        wt.set_hit_mps(35)
+        fc.vels.clear()
+        self._clock(wt, fc, mission, 1.0, sight=(80, 0, 640, 480, 20, 20))
+        self.assertEqual(wt.state, "LOOK")
+        self.assertTrue(fc.vels)
+        for vn, ve, _vd, _yaw in fc.vels:
+            self.assertLess(math.hypot(vn, ve), 1.0)
+        self.assertNotIn("WPNAV_SPEED", fc.params)
+        self.assertNotIn("WPNAV_JERK", fc.params)
+
     def test_auto_engage_hits_faster_when_the_box_is_centred(self):
         def run(err_x):
             wt, fc, mission = _airborne()
@@ -304,7 +318,10 @@ class WifiTargetTests(unittest.TestCase):
         self.assertLess(slow, 8.0)
         self.assertGreater(fast, slow * 2)
         self.assertEqual(fc_c.params["WPNAV_SPEED"], 2000.0)
-        self.assertAlmostEqual(fc_c.params["WPNAV_ACCEL"], 687.0, delta=1.0)
+        # 30° ANGLE_MAX, not the 35° ask: g*tan(30°) is about 5.66 m/s².
+        self.assertAlmostEqual(fc_c.params["WPNAV_ACCEL"], 566.0, delta=1.0)
+        self.assertEqual(fc_c.params["WPNAV_JERK"], 2.0)
+        self.assertEqual(fc_c.params["WPNAV_ACCEL_Z"], 400.0)
         self.assertTrue(centred._auto_rtl)
         # No new box yet: still inside the 3 s chase coast.
         self._clock(centred, fc_c, StubMission(), 2.4)

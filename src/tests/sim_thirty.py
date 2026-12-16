@@ -231,9 +231,9 @@ def main():
               % (i, verdict, run["min_m"], run["peak_mps"], run["state"], seen, run["name"]))
         run["name"] = "%02d  %s %4.1f m  —  %s" % (i, verdict, run["min_m"], case["name"])
     note = (
-        "Commit 8c31dbe. Auto-engage on, lock 2 s, hit ceiling 35 m/s, Auto RTL on. "
+        "Auto-engage on, lock 2 s, hit ceiling 35 m/s, Auto RTL on. "
         "The plant starts on the Lucid H7 ceilings (20 m/s, 5 m/s², vertical 2.5 m/s) "
-        "and the Jetson raises them when the lock starts. Loop is 50 Hz. "
+        "and the Jetson raises them when the chase starts. The lock holds forward speed at rest. Loop is 50 Hz. "
         "A hit is under 1 m. East wind about 2 m/s, except the headwind and tailwind cases. "
         "Desk plant, not a flight. %d of 30 hit." % hits
     )
