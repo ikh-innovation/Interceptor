@@ -3,6 +3,8 @@
 import math
 import os
 import struct
+import subprocess
+import sys
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -907,6 +909,8 @@ class ArduPilotAcro(FcBackend):
         self.sysid_mygcs = None
         self.rc = {}
         self.params = {}
+        self._guided_cmd = None
+        self._guided_cmd_t = None
         self.acro_yaw_rate = None
         self.acro_rp_rate = None
         self.angle_max = None
@@ -1609,6 +1613,8 @@ class ArduPilotAcro(FcBackend):
                 0b110111111000 if yaw_deg is None else 0b100111111000,
                 int(round(lat*1e7)), int(round(lon*1e7)), float(rel_alt_m),
                 0, 0, 0, 0, 0, 0, 0 if yaw_deg is None else math.radians(yaw_deg), 0)
+            self._guided_cmd = None
+            self._guided_cmd_t = None
             return True
         except Exception:
             return False
@@ -1625,9 +1631,27 @@ class ArduPilotAcro(FcBackend):
                 0b110111000111 if yaw_deg is None else 0b100111000111,
                 0, 0, 0, float(vn), float(ve), float(vd), 0, 0, 0,
                 0 if yaw_deg is None else math.radians(yaw_deg), 0)
+            self._guided_cmd = (float(vn), float(ve), float(vd))
+            self._guided_cmd_t = perf_counter()
             return True
         except Exception:
             return False
+
+    def clear_guided_command(self):
+        """The velocity task has ended. A position hold and a mode change both call this."""
+        self._guided_cmd = None
+        self._guided_cmd_t = None
+
+    def guided_command(self):
+        """Velocity the FC is still being asked to fly, north/east/down m/s.
+
+        A position hold returns None. So does a command older than the board's
+        3 s GUID_TIMEOUT, because the FC has dropped it by then.
+        """
+        cmd, sent = self._guided_cmd, self._guided_cmd_t
+        if cmd is None or sent is None or perf_counter() - sent > 3.0:
+            return None
+        return cmd
 
     SPEED_GROUND, SPEED_CLIMB, SPEED_DESCENT = 1, 2, 3
 
@@ -3227,13 +3251,52 @@ class AcroCommander:
                      "rollspeed_dps,pitchspeed_dps,yawspeed_dps,"
                      "height_m,climb_mps,vibe_x,vibe_y,vibe_z,clip,"
                      "lat,lon,gps_fix,gps_sats,"
-                     "det_age_s,det_conf,bbox_w,bbox_h,cap_age_s")
+                     "det_age_s,det_conf,bbox_w,bbox_h,cap_age_s,"
+                     "cmd_vn,cmd_ve,cmd_vd,psc_vn,psc_ve,psc_vd")
         self._log_fh.write(cols + "\n")
 
     def _close_log(self):
-        if self._log_fh is not None:
-            self._log_fh.close()
-            self._log_fh = None
+        if self._log_fh is None:
+            return
+        self._log_fh.close()
+        self._log_fh = None
+        self._publish_closed_log()
+
+    def _publish_closed_log(self):
+        """Rebuild the flight pages once the armed log is on disk.
+
+        This is the same job the tracker starts on boot. It waits for that
+        job's lock, so a landing is still published when a rebuild is already
+        running. A log outside src/data is a test and is left alone.
+        """
+        path = self.log_path
+        if not path:
+            return
+        src = Path(__file__).resolve().parent
+        try:
+            if Path(path).resolve().parent != (src / "data").resolve():
+                return
+        except OSError:
+            return
+        log_dir = Path.home() / "wasp-logs"
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            handle = open(log_dir / "flights.log", "a")
+        except OSError:
+            return
+        try:
+            subprocess.Popen(
+                ["flock", str(log_dir / "flights.lock"),
+                 sys.executable, "-u", str(src / "flight_reconstruction.py"), "--publish"],
+                cwd=str(src),
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError:
+            pass
+        finally:
+            handle.close()
 
     def _log_row(self, now, cmd, off, steer, written):
         armed = self.armed
@@ -3340,7 +3403,21 @@ class AcroCommander:
                 + self._gps_csv()
                 + f",{'' if det_t is None else '%.3f' % (now - det_t)}"
                 + f",{f(conf, '%.3f')},{f(bw, '%d')},{f(bh, '%d')}"
-                + f",{f(age, '%.4f')}")
+                + f",{f(age, '%.4f')}"
+                + self._velocity_csv())
+
+    def _velocity_csv(self):
+        """Command the Jetson sent, then the EKF velocity the controller is flying."""
+        b = self.backend
+
+        def triple(values):
+            if values is None:
+                return ",,,"
+            return ",%.3f,%.3f,%.3f" % tuple(values)
+
+        cmd = b.guided_command() if hasattr(b, "guided_command") else None
+        flown = b.ned_velocity() if hasattr(b, "ned_velocity") else None
+        return triple(cmd) + triple(flown)
 
     def format_command(self, state, cmd, target_off, sent, live, is_yolo):
         if self.is_intercept:

@@ -44,7 +44,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "flight_reconstruction"
 _STAMP = re.compile(r"^control_(\d{4})(\d{2})(\d{2})_(\d{6})\.csv$")
-HTML_VERSION = "7"
+HTML_VERSION = "8"
 CAM_TILT_DEG = 15.0
 H_FOV_DEG = 62.2
 V_FOV_DEG = 48.8
@@ -199,11 +199,56 @@ def load_document(path):
             rng=_num(row.get("range_m"))
             if _num(row.get("range_m")) is not None
             else _num(row.get("det_distance_m")),
+            cmd_vn=_num(row.get("cmd_vn")),
+            cmd_ve=_num(row.get("cmd_ve")),
+            cmd_vd=_num(row.get("cmd_vd")),
+            psc_vn=_num(row.get("psc_vn")),
+            psc_ve=_num(row.get("psc_ve")),
+            psc_vd=_num(row.get("psc_vd")),
         ))
     if len(points) < 2:
         raise SystemExit("need at least two positioned rows in %s" % path)
     _fill_motion(points)
+    _velocity_paths(points)
     return points
+
+
+def _velocity_paths(points):
+    """Integrate the sent command and the flown velocity from the first fix.
+
+    Both are north, east, and down, in m/s. A gap longer than half a second
+    holds the path. A log without those columns leaves that path off the page.
+    """
+    def walk(keys, outs):
+        north = points[0]["n"]
+        east = points[0]["e"]
+        alt = points[0]["alt"]
+        prev_t = points[0]["t"]
+        prev = None
+        moved = False
+        for i, point in enumerate(points):
+            if i:
+                dt = point["t"] - prev_t
+                prev_t = point["t"]
+                if prev is not None and 0.0 < dt <= 0.5:
+                    north += prev[0] * dt
+                    east += prev[1] * dt
+                    alt -= prev[2] * dt
+                    moved = True
+            raw = [point.get(key) for key in keys]
+            prev = None if any(value is None for value in raw) else tuple(raw)
+            point[outs[0]] = north
+            point[outs[1]] = east
+            point[outs[2]] = alt
+        if not moved:
+            for point in points:
+                for key in outs:
+                    point.pop(key, None)
+
+    if len(points) < 2:
+        return
+    walk(("cmd_vn", "cmd_ve", "cmd_vd"), ("cn", "ce", "ca"))
+    walk(("psc_vn", "psc_ve", "psc_vd"), ("fn", "fe", "fa"))
 
 
 def _fill_motion(points):
@@ -634,6 +679,12 @@ def write_html(points, directory, title, name="trajectory.html"):
             battery_v=None if p.get("battery_v") is None else round(p["battery_v"], 2),
             battery_pct=None if p.get("battery_pct") is None else round(p["battery_pct"], 0),
             range=None if p.get("rng") is None else round(p["rng"], 1),
+            cn=None if p.get("cn") is None else round(p["cn"], 2),
+            ce=None if p.get("ce") is None else round(p["ce"], 2),
+            ca=None if p.get("ca") is None else round(p["ca"], 2),
+            fn=None if p.get("fn") is None else round(p["fn"], 2),
+            fe=None if p.get("fe") is None else round(p["fe"], 2),
+            fa=None if p.get("fa") is None else round(p["fa"], 2),
             tgt=None if not p.get("tgt") else dict(
                 e=round(p["tgt"]["e"], 2), n=round(p["tgt"]["n"], 2),
                 alt=round(p["tgt"]["alt"], 2),
@@ -677,6 +728,8 @@ HTML = """<!DOCTYPE html>
     border-radius: 8px; padding: 6px 10px; font: inherit; font-weight: 650; cursor: pointer; }
   .readout { font-variant-numeric: tabular-nums; white-space: pre-line; color: #14161c; }
   .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
+  label.tick { display: inline-flex; align-items: center; gap: 6px; margin: 0 14px 8px 0;
+    color: #14161c; font-weight: 650; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -695,6 +748,13 @@ HTML = """<!DOCTYPE html>
      <span class="swatch" style="background:#c0392b"></span>box
      <span class="swatch" style="background:#E6B000"></span>pilot in ACRO</p>
   <p><span class="swatch" style="background:#0e7490"></span>toward the box, on the point under the cursor. Longer is a faster command. Not on the yellow part.</p>
+  <p id="veltog">
+    <label class="tick"><input id="showCmd" type="checkbox" checked> Command</label>
+    <label class="tick"><input id="showFlown" type="checkbox" checked> Flown</label>
+  </p>
+  <p id="velnote"><span class="swatch" style="background:#6d28d9"></span>command, the velocity sent to the controller.
+     <span class="swatch" style="background:#0f766e"></span>flown, the velocity the aircraft had.
+     Both start at the same point. Untick one and that side goes away.</p>
   <p>Roll __ROLL__°. Pitch __PITCH__°. Yaw __YAW__°. __BOXES__ boxes.</p>
   <p class="readout" id="readout"></p>
   <p><button id="prev" type="button">Previous box</button><button id="next" type="button">Next box</button></p>
@@ -708,15 +768,32 @@ const cardtag = document.getElementById("cardtag");
 const cardnote = document.getElementById("cardnote");
 const readout = document.getElementById("readout");
 let camYaw = 0.9, camPitch = 0.62, dist = 1.2, selected = 0, noseM = 2, over = false;
-let cx0 = 0, cy0 = 0, cz0 = 0, half = 10, floorZ = 0;
+let cx0 = 0, cy0 = 0, cz0 = 0, half = 10, floorZ = 0, viewPane = null;
+function hasAxis(key) { return FLIGHT.some(p => p[key] != null); }
+function viewList() {
+  const cmd = document.getElementById("showCmd").checked && hasAxis("ce");
+  const fly = document.getElementById("showFlown").checked && hasAxis("fe");
+  if (cmd && fly) {
+    const w = canvas.width / 2;
+    return [{kind: "cmd", x: 0, w: w}, {kind: "fly", x: w, w: w}];
+  }
+  if (cmd) return [{kind: "cmd", x: 0, w: canvas.width}];
+  if (fly) return [{kind: "fly", x: 0, w: canvas.width}];
+  return [{kind: "gps", x: 0, w: canvas.width}];
+}
 function fit() {
   let minE = 1e9, maxE = -1e9, minN = 1e9, maxN = -1e9, minA = 1e9, maxA = -1e9;
   function take(e, n, a) {
+    if (e == null || n == null || a == null) return;
     minE = Math.min(minE, e); maxE = Math.max(maxE, e);
     minN = Math.min(minN, n); maxN = Math.max(maxN, n);
     minA = Math.min(minA, a); maxA = Math.max(maxA, a);
   }
-  FLIGHT.forEach(p => take(p.e, p.n, p.alt));
+  FLIGHT.forEach(p => {
+    take(p.e, p.n, p.alt);
+    take(p.ce, p.cn, p.ca);
+    take(p.fe, p.fn, p.fa);
+  });
   cx0 = (minE + maxE) / 2;
   cy0 = (minN + maxN) / 2;
   cz0 = (minA + maxA) / 2;
@@ -730,6 +807,7 @@ function resize() {
   draw();
 }
 function projectENU(e, n, alt) {
+  const pane = viewPane || {x: 0, w: canvas.width};
   const x = e - cx0, y = n - cy0, z = alt - cz0;
   const cyaw = Math.cos(camYaw), syaw = Math.sin(camYaw);
   const x1 = cyaw * x + syaw * y;
@@ -739,11 +817,19 @@ function projectENU(e, n, alt) {
   const depth = y1 * cp - z * sp + camDist;
   const right = x1;
   const up = y1 * sp + z * cp;
-  const focal = canvas.height * 0.38 * camDist / Math.max(half, 1);
+  const fitPx = Math.min(canvas.height * 0.38, pane.w * 0.36);
+  const focal = fitPx * camDist / Math.max(half, 1);
   const s = focal / Math.max(depth, camDist * 0.18);
-  return [canvas.width * 0.5 + right * s, canvas.height * 0.52 - up * s, depth];
+  return [pane.x + pane.w * 0.5 + right * s, canvas.height * 0.52 - up * s, depth];
 }
-function project(p) { return projectENU(p.e, p.n, p.alt); }
+function place(p) {
+  if (viewPane && viewPane.kind === "cmd" && p.ce != null) return {e: p.ce, n: p.cn, alt: p.ca};
+  return p;
+}
+function project(p) {
+  const q = place(p);
+  return projectENU(q.e, q.n, q.alt);
+}
 function color(t) {
   const u = t == null ? 0.4 : Math.max(0, Math.min(1, t));
   const g = Math.round(40 + 150 * u);
@@ -763,10 +849,55 @@ function strokeFarFirst(segments) {
 function draw() {
   if (!canvas.width || !canvas.height) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const list = viewList();
+  list.forEach((pane, index) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pane.x, 0, pane.w, canvas.height);
+    ctx.clip();
+    viewPane = pane;
+    drawPane();
+    ctx.restore();
+    if (list.length === 2 && index === 0) {
+      ctx.strokeStyle = "#c5cad3";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pane.w + 0.5, 12);
+      ctx.lineTo(pane.w + 0.5, canvas.height - 12);
+      ctx.stroke();
+    }
+  });
+}
+function drawIntegrated(eKey, nKey, aKey, hue, kind) {
+  if (!viewPane || viewPane.kind !== kind) return;
+  const segs = [];
+  for (let i = 0; i < FLIGHT.length - 1; i++) {
+    const p = FLIGHT[i], q = FLIGHT[i + 1];
+    if (p[eKey] == null || q[eKey] == null) continue;
+    const a = projectENU(p[eKey], p[nKey], p[aKey]);
+    const b = projectENU(q[eKey], q[nKey], q[aKey]);
+    segs.push({a, b, depth: (a[2] + b[2]) / 2, color: hue, lw: 2.8});
+  }
+  strokeFarFirst(segs);
+}
+function drawPane() {
+  if (viewPane && viewPane.kind !== "gps") {
+    ctx.fillStyle = viewPane.kind === "cmd" ? "#6d28d9" : "#0f766e";
+    ctx.font = "600 14px sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "top";
+    ctx.fillText(viewPane.kind === "cmd" ? "Command" : "Flown", viewPane.x + viewPane.w - 16, 14);
+  }
   let minE = 1e9, maxE = -1e9, minN = 1e9, maxN = -1e9;
+  function take(e, n) {
+    if (e == null || n == null) return;
+    minE = Math.min(minE, e); maxE = Math.max(maxE, e);
+    minN = Math.min(minN, n); maxN = Math.max(maxN, n);
+  }
   FLIGHT.forEach(p => {
-    minE = Math.min(minE, p.e); maxE = Math.max(maxE, p.e);
-    minN = Math.min(minN, p.n); maxN = Math.max(maxN, p.n);
+    take(p.e, p.n);
+    take(p.ce, p.cn);
+    take(p.fe, p.fn);
   });
   const span = Math.max(maxE - minE, maxN - minN, 8);
   const step = span > 40 ? 10 : (span > 16 ? 5 : 2);
@@ -785,7 +916,8 @@ function draw() {
   const drops = [];
   FLIGHT.forEach(p => {
     if (p.label == null) return;
-    const a = project(p), b = projectENU(p.e, p.n, floorZ);
+    const q = place(p);
+    const a = projectENU(q.e, q.n, q.alt), b = projectENU(q.e, q.n, floorZ);
     drops.push({a, b, depth: (a[2] + b[2]) / 2, color: "rgba(90,100,110,0.45)", lw: 1});
   });
   strokeFarFirst(drops);
@@ -797,7 +929,9 @@ function draw() {
     const hue = pilot ? "#E6B000" : (seen ? "#c0392b" : color(FLIGHT[i].throttle));
     path.push({a, b, depth: (a[2] + b[2]) / 2, color: hue, lw: pilot ? 3.2 : (seen ? 3 : 2.6)});
   }
-  strokeFarFirst(path);
+  if (!viewPane || viewPane.kind !== "cmd") strokeFarFirst(path);
+  drawIntegrated("ce", "cn", "ca", "#6d28d9", "cmd");
+  drawIntegrated("fe", "fn", "fa", "#0f766e", "fly");
   function drawVel(p, width) {
     if ((p.mode || "") === "ACRO") return;
     if (p.aim_n == null || p.cmd == null || p.cmd < 0.3) return;
@@ -826,7 +960,9 @@ function draw() {
     ctx.closePath();
     ctx.fill();
   }
-  if (over) drawVel(FLIGHT[selected], 2.6);
+  if (!viewPane || viewPane.kind !== "cmd") {
+    if (over) drawVel(FLIGHT[selected], 2.6);
+  }
   ctx.fillStyle = "#111";
   FLIGHT.forEach(p => {
     if (p.label == null) return;
@@ -860,7 +996,7 @@ function draw() {
     ctx.fillStyle = "#111";
     ctx.fillText(text, x, y);
   });
-  const origin = [58, canvas.height - 58];
+  const origin = [(viewPane ? viewPane.x : 0) + 58, canvas.height - 58];
   function axis(x, y, z, name, hue) {
     const cyaw = Math.cos(camYaw), syaw = Math.sin(camYaw);
     const x1 = cyaw * x + syaw * y;
@@ -977,9 +1113,18 @@ function nearest(mx, my) {
   return {i: best, d: Math.sqrt(bestD)};
 }
 let dragging = false, lx = 0, ly = 0;
+function paneAt(x) {
+  const list = viewList();
+  for (let i = 0; i < list.length; i++) {
+    if (x >= list[i].x && x < list[i].x + list[i].w) return list[i];
+  }
+  return list[0];
+}
 function aimAt(ev) {
   const r = canvas.getBoundingClientRect();
-  const hit = nearest(ev.clientX - r.left, ev.clientY - r.top);
+  const x = ev.clientX - r.left;
+  viewPane = paneAt(x);
+  const hit = nearest(x, ev.clientY - r.top);
   const near = hit.d <= 26;
   if (near) {
     over = true;
@@ -1018,7 +1163,9 @@ canvas.addEventListener("wheel", ev => {
 }, {passive: false});
 canvas.addEventListener("click", ev => {
   const r = canvas.getBoundingClientRect();
-  const hit = nearest(ev.clientX - r.left, ev.clientY - r.top);
+  const x = ev.clientX - r.left;
+  viewPane = paneAt(x);
+  const hit = nearest(x, ev.clientY - r.top);
   if (hit.d <= 26) show(hit.i);
 });
 document.getElementById("prev").onclick = () => {
@@ -1030,6 +1177,17 @@ document.getElementById("next").onclick = () => {
   show(ids.length ? ids[0] : selected);
 };
 window.addEventListener("resize", resize);
+function armToggle(id, key) {
+  const box = document.getElementById(id);
+  if (!hasAxis(key)) {
+    box.checked = false;
+    box.parentElement.style.display = "none";
+  }
+  box.onchange = () => draw();
+}
+armToggle("showCmd", "ce");
+armToggle("showFlown", "fe");
+if (!hasAxis("ce") && !hasAxis("fe")) document.getElementById("velnote").style.display = "none";
 fit();
 const start = parseInt(String(location.hash || "").replace("#", ""), 10);
 show(Number.isFinite(start) && start >= 0 && start < FLIGHT.length ? start : 0);
@@ -1381,9 +1539,49 @@ def publish_all(log_dir=None, out_root=None):
     return {"days": ordered}
 
 
+def write_psc_sample(directory=None):
+    """One page with a command path and a flown path, for looking at the toggles."""
+    directory = Path(directory or (OUT_ROOT / "flight_test"))
+    points = []
+    t = 0.0
+    north = east = 0.0
+    alt = 40.0
+    while t <= 12.0 + 1e-9:
+        if t < 1.0:
+            cmd = (0.0, 0.0, 0.0)
+        else:
+            cmd = (8.0, 0.0, 0.0)
+        if t < 1.4:
+            flown = (0.0, 0.0, 0.0)
+        else:
+            flown = (4.0, 1.2, -0.4)
+        points.append(dict(
+            t=round(t, 2), n=north, e=east, alt=alt,
+            roll=0.0, pitch=-4.0, yaw=0.0, throttle=0.45,
+            box=2.0 <= t <= 9.0,
+            ex=12.0, ey=-30.0, bw=16.0, bh=16.0, fw=640, fh=640,
+            phase="ENGAGE" if t >= 2.0 else "LOOK",
+            mode="GUIDED",
+            cmd_vn=cmd[0], cmd_ve=cmd[1], cmd_vd=cmd[2],
+            psc_vn=flown[0], psc_ve=flown[1], psc_vd=flown[2],
+        ))
+        north += flown[0] * 0.2
+        east += flown[1] * 0.2
+        alt -= flown[2] * 0.2
+        t += 0.2
+    _velocity_paths(points)
+    for point, label in zip(points, assign_labels(points)):
+        point["label"] = label
+    write_html(points, directory, "Command and flown", "psc_sample.html")
+    return directory / "psc_sample.html"
+
+
 def main(argv):
     if "--publish" in argv:
         publish_all()
+        return
+    if "--psc-sample" in argv:
+        print(write_psc_sample())
         return
     targets = flights_to_run(argv)
     if not targets:

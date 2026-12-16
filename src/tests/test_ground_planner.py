@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -485,6 +486,43 @@ class FlightPublishTests(unittest.TestCase):
             point["t"] = i * 0.05
         fr._fill_command(chasing)
         self.assertGreater(chasing[-1]["cmd"], 15.0)
+
+    def test_command_and_flown_paths_integrate_from_the_log(self):
+        import flight_reconstruction as fr
+
+        root = tempfile.mkdtemp()
+        try:
+            path = os.path.join(root, "control_20261216_120000.csv")
+            with open(path, "w") as handle:
+                handle.write(
+                    "t_s,north_m,east_m,alt_m,mode,"
+                    "cmd_vn,cmd_ve,cmd_vd,psc_vn,psc_ve,psc_vd\n"
+                    "0,0,0,40,GUIDED,2,0,0,1,0,-1\n"
+                    "0.5,0.5,0,40.5,GUIDED,2,0,0,1,0,-1\n"
+                    "1,1,0,41,GUIDED,2,0,0,1,0,-1\n")
+            points = fr.load_document(path)
+            self.assertAlmostEqual(points[-1]["cn"], 2.0)
+            self.assertAlmostEqual(points[-1]["ce"], 0.0)
+            self.assertAlmostEqual(points[-1]["ca"], 40.0)
+            self.assertAlmostEqual(points[-1]["fn"], 1.0)
+            self.assertAlmostEqual(points[-1]["fe"], 0.0)
+            self.assertAlmostEqual(points[-1]["fa"], 41.0)
+            bare = os.path.join(root, "control_20261216_130000.csv")
+            with open(bare, "w") as handle:
+                handle.write("t_s,north_m,east_m,alt_m,mode\n0,0,0,10,GUIDED\n1,1,0,10,GUIDED\n")
+            plain = fr.load_document(bare)
+            self.assertNotIn("cn", plain[-1])
+            self.assertNotIn("fn", plain[-1])
+            fr.write_html(points, root, "sample", "psc_sample.html")
+            with open(os.path.join(root, "psc_sample.html")) as handle:
+                page = handle.read()
+            self.assertIn('id="showCmd"', page)
+            self.assertIn('id="showFlown"', page)
+            self.assertIn("#6d28d9", page)
+            self.assertIn("#0f766e", page)
+            self.assertIn("viewList", page)
+        finally:
+            shutil.rmtree(root)
 
     def test_second_numbers_match_the_slow_scan(self):
         import flight_reconstruction as fr

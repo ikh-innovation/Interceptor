@@ -426,7 +426,11 @@ class WifiTarget:
             mode = getattr(b, "mode_name", None)
 
             if mode in ("RTL", "LAND", "SMART_RTL", "AUTO_RTL"):
-                # FC is going home — just watch for disarm
+                # FC is going home — just watch for disarm. The last chase
+                # velocity is no longer the task.
+                clear = getattr(b, "clear_guided_command", None)
+                if clear:
+                    clear()
                 self.state = "RTL"
                 yield
                 continue
@@ -979,6 +983,9 @@ class WifiTarget:
 
     def _leave_visual(self):
         self._restore_params()
+        clear = getattr(self.b, "clear_guided_command", None)
+        if clear:
+            clear()
         self._vn = self._ve = self._vd = 0.0
         self._speed_cmd = 0.0
         self._yaw_cmd = None
