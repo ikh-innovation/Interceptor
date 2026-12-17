@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 from geofence import Geofence
 from mission import Mission, command, parse_fc_param
-from wifi_target import ALT_LIMIT, FENCE_MARGIN_M, TAKEOFF_ALT, WifiTarget
+from wifi_target import ALT_LIMIT, FENCE_MARGIN_M, TAKEOFF_ALT, V_FOV_DEG, WifiTarget
 
 
 def _square(lat, lon, half_m=40.0):
@@ -305,8 +305,9 @@ class WifiTargetTests(unittest.TestCase):
             wt.set_auto_engage("1")
             wt.set_lock_s(0.4)
             wt.set_hit_mps(20)
-            # The camera can only pitch as far as the box has room, so a
-            # centred box takes several seconds to reach the ceiling.
+            # The 6 mm frame leaves about 9.6° of nose-down room on the
+            # crosshair, so the centred box is still well short of the
+            # ceiling after 8.5 s. An offset box is slower still.
             self._clock(wt, fc, mission, 8.5, sight=(err_x, 0, 640, 480, 20, 20))
             self.assertEqual(wt.state, "ENGAGE")
             vn, ve, _vd, _yaw = fc.vels[-1]
@@ -314,9 +315,11 @@ class WifiTargetTests(unittest.TestCase):
 
         centred, fc_c, fast = run(0)
         off, fc_o, slow = run(300)
-        self.assertGreater(fast, 15.0)
+        self.assertGreater(fast, 10.0)
         self.assertLess(slow, 8.0)
-        self.assertGreater(fast, slow * 2)
+        # Nose-down room is now the limit, so the centred box is no longer
+        # twice the offset box. It is still clearly faster.
+        self.assertGreater(fast, slow * 1.5)
         self.assertEqual(fc_c.params["WPNAV_SPEED"], 2000.0)
         # 30° ANGLE_MAX, not the 35° ask: g*tan(30°) is about 5.66 m/s².
         self.assertAlmostEqual(fc_c.params["WPNAV_ACCEL"], 566.0, delta=1.0)
@@ -376,7 +379,7 @@ class WifiTargetTests(unittest.TestCase):
         # crosshair. That is inside the frame, so the ceiling stays up.
         # Nose-down pitch is what forward accel costs, so the speed takes
         # a few seconds to build.
-        ny = math.tan(math.radians(15.0)) / math.tan(math.radians(48.8 / 2.0))
+        ny = math.tan(math.radians(15.0)) / math.tan(math.radians(V_FOV_DEG / 2.0))
         ey = ny * (480 / 2.0)
         wt, fc, _mission = _airborne()
         wt.set_auto_engage("1")

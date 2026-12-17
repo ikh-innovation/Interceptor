@@ -37,11 +37,13 @@ CLIMB_SPEED   = 5.0      # m/s vertical
 RESEND_S      = 0.5      # resend the GUIDED position every this many seconds
 TARGET_STALE_S = 5.0     # no update: hover
 TARGET_LOST_S  = 15.0    # no update: RTL
-# The camera is fixed 15° up. The lens is 62.2° x 48.8°, so a level
-# airframe sees from about 9° below the horizon to about 39° above it.
+# The camera is fixed 15° up. IMX477 mode 0 reads 3840x2160 at 1.55 um
+# per pixel, 5.952 mm by 3.348 mm. The lens is marked 6 mm, so the frame
+# is 2*atan(size/2/6mm): 52.8° by 31.2°. A level airframe then sees from
+# about 0.6° below the horizon to about 30.6° above it.
 CAM_TILT_DEG  = 15.0
-H_FOV_DEG     = 62.2
-V_FOV_DEG     = 48.8
+H_FOV_DEG     = 52.8
+V_FOV_DEG     = 31.2
 VISUAL_LOST_S = 2.0      # look: no box this long, resume the search
 ENGAGE_LOST_S = 3.0      # engage only: no box this long, RTL
 LOCK_S_DEFAULT = 2.0

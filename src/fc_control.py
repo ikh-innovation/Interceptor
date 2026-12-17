@@ -65,8 +65,8 @@ class WrongFirmware(RuntimeError):
 class ControlLaw:
 
     def __init__(self,
-                 h_fov_deg=62.2,
-                 v_fov_deg=48.8,
+                 h_fov_deg=52.8,
+                 v_fov_deg=31.2,
                  kp_yaw=2.0,
                  kp_pitch=2.0,
                  kd_yaw=0.0,
@@ -280,8 +280,8 @@ class InterceptLaw:
     _NOMINAL_DT = 0.05
 
     def __init__(self,
-                 h_fov_deg=62.2,
-                 v_fov_deg=48.8,
+                 h_fov_deg=52.8,
+                 v_fov_deg=31.2,
                  cam_tilt_deg=0.0,
                  kp_yaw=4.5,
                  roll_pn_gain=45.0,
@@ -3496,8 +3496,8 @@ def commander_from_env(log_dir=None, verbose=True):
         return _intercept_from_env(log_dir=log_dir, verbose=verbose)
 
     law = ControlLaw(
-        h_fov_deg=_env_f("CAM_HFOV_DEG", 62.2),
-        v_fov_deg=_env_f("CAM_VFOV_DEG", 48.8),
+        h_fov_deg=_env_f("CAM_HFOV_DEG", 52.8),
+        v_fov_deg=_env_f("CAM_VFOV_DEG", 31.2),
         kp_yaw=_env_f("KP_YAW", 2.0),
         kp_pitch=_env_f("KP_PITCH", 2.0),
         kd_yaw=_env_f("KD_YAW", 0.0),
@@ -3540,8 +3540,8 @@ def commander_from_env(log_dir=None, verbose=True):
 
 def _intercept_from_env(log_dir=None, verbose=True):
     law = InterceptLaw(
-        h_fov_deg=_env_f("CAM_HFOV_DEG", 62.2),
-        v_fov_deg=_env_f("CAM_VFOV_DEG", 48.8),
+        h_fov_deg=_env_f("CAM_HFOV_DEG", 52.8),
+        v_fov_deg=_env_f("CAM_VFOV_DEG", 31.2),
         cam_tilt_deg=_env_f("CAM_TILT_DEG", 0.0),
         kp_yaw=_env_f("KP_YAW", 4.5),
         roll_pn_gain=_env_f("ROLL_PN_GAIN", 45.0),

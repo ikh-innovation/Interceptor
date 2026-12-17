@@ -5,7 +5,7 @@ Drives the real WifiTarget against a point-mass quad. The plant tracks GUIDED
 velocity and position with the WPNAV speed and acceleration that are on the
 fake FC at that moment. A light crosswind (about 2 m/s, with a gust) pulls on
 the craft, and the camera vibrates by a few tenths of a degree. The camera is
-the 15° mount and the 62.2° x 48.8° lens. A box is supplied while the target
+the 15° mount and the 52.8° x 31.2° lens. A box is supplied while the target
 is inside that frame and inside 100 m.
 
 Each case is flown twice: Auto-engage off, then Auto-engage on.

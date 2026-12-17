@@ -899,8 +899,8 @@ class DroneTracker:
         if not att:
             return 0, 0
         dt = self._frame_dt or 0.1
-        fx = (self.fw / 2.0) / math.tan(getattr(ap, "H_FOV", math.radians(62.2)) / 2.0)
-        fy = (self.fh / 2.0) / math.tan(getattr(ap, "V_FOV", math.radians(48.8)) / 2.0)
+        fx = (self.fw / 2.0) / math.tan(getattr(ap, "H_FOV", math.radians(52.8)) / 2.0)
+        fy = (self.fh / 2.0) / math.tan(getattr(ap, "V_FOV", math.radians(31.2)) / 2.0)
         mx = abs(att.get("yawspeed") or 0.0) * dt * fx * 1.3
         my = abs(att.get("pitchspeed") or 0.0) * dt * fy * 1.3
         return int(mx), int(my)
