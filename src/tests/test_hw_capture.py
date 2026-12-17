@@ -213,7 +213,7 @@ class TrackerTests(unittest.TestCase):
     def test_the_cpu_pipeline_takes_over_when_the_vic_path_fails(self):
         t = self.cam(30, None)
         cpu = Mock(); cpu.isOpened.return_value = True
-        cpu.read.return_value = (True, np.zeros((960, 1280, 3), np.uint8)); cpu.get.return_value = 30.0
+        cpu.read.return_value = (True, np.zeros((2160, 3840, 3), np.uint8)); cpu.get.return_value = 30.0
         with patch.object(T.hw_capture, "available", return_value=True), \
              patch.object(T.hw_capture, "HwCapture", side_effect=RuntimeError("hardware capture: boom")), \
              patch.object(T.cv2, "VideoCapture", return_value=cpu):
@@ -229,7 +229,7 @@ class TrackerTests(unittest.TestCase):
 
     def test_a_dead_sensor_falls_through_to_the_other_port(self):
         t = self.cam(30, None)
-        good = Mock(); good.read.return_value = (True, _Frame(1280, 960))
+        good = Mock(); good.read.return_value = (True, _Frame(3840, 2160))
         cpu = Mock(); cpu.isOpened.return_value = False
         seen = []
 

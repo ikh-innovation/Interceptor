@@ -206,6 +206,7 @@ class DroneTracker:
     C_ALT     = (217, 111,  30)
     C_ACRO    = ( 31, 123, 224)
     C_PILOT   = (190, 200, 195)
+    C_AIM     = (  0,   0, 255)
     _HUD_FONT = cv2.FONT_HERSHEY_DUPLEX
 
     INSET_SRC  = 100
@@ -398,11 +399,11 @@ class DroneTracker:
         self.cam_default = 30
         start = 30
         if self.camera_config is not None:
-            if _saved.get("cam") in CAM_MODES:
-                self.cam_default = _saved["cam"]
-            _env_cam = os.environ.get("CAM_MODE", "").strip()
-            start = int(_env_cam) if _env_cam.isdigit() and int(_env_cam) in CAM_MODES \
-                else self.cam_default
+            # Profile 30 is the IMX477 frame, 3840x2160 at 30. A saved 21 or 60
+            # is the old IMX219 size and would not open on this sensor.
+            if _saved.get("cam") == 30:
+                self.cam_default = 30
+            start = self.cam_default
         self._cam_req  = None
         self._cam_busy = False
         self.cam_capture = None
@@ -551,8 +552,8 @@ class DroneTracker:
             want = int(str(value).strip())
         except ValueError:
             return "bad CAMERA value"
-        if want not in CAM_MODES:
-            return "CAMERA: 21, 30 or 60"
+        if want != 30:
+            return "CAMERA: 30"
         if self.camera_config is None:
             return "this run cannot switch the camera (no camera config)"
         if want == (self._cam_req or self.cam_mode):
@@ -1094,12 +1095,12 @@ class DroneTracker:
             cv2.line(frame, (cx, cy), (cx, cy + sy * L), color, thick, cv2.LINE_AA)
 
     def _reticle(self, frame, cx, cy, color):
-        gap, arm = 9, 16
-        cv2.line(frame, (cx - gap - arm, cy), (cx - gap, cy), color, 1, cv2.LINE_AA)
-        cv2.line(frame, (cx + gap, cy), (cx + gap + arm, cy), color, 1, cv2.LINE_AA)
-        cv2.line(frame, (cx, cy - gap - arm), (cx, cy - gap), color, 1, cv2.LINE_AA)
-        cv2.line(frame, (cx, cy + gap), (cx, cy + gap + arm), color, 1, cv2.LINE_AA)
-        cv2.circle(frame, (cx, cy), 2, color, -1, cv2.LINE_AA)
+        gap, arm, thick = 9, 18, 2
+        cv2.line(frame, (cx - gap - arm, cy), (cx - gap, cy), color, thick, cv2.LINE_AA)
+        cv2.line(frame, (cx + gap, cy), (cx + gap + arm, cy), color, thick, cv2.LINE_AA)
+        cv2.line(frame, (cx, cy - gap - arm), (cx, cy - gap), color, thick, cv2.LINE_AA)
+        cv2.line(frame, (cx, cy + gap), (cx, cy + gap + arm), color, thick, cv2.LINE_AA)
+        cv2.circle(frame, (cx, cy), 3, color, -1, cv2.LINE_AA)
 
     @staticmethod
     def _dashed(frame, p1, p2, color, dash=9, gap=7, thick=1):
@@ -1147,8 +1148,8 @@ class DroneTracker:
         m, L = 6, 22
         for (cx, cy, sx, sy) in ((m, m, 1, 1), (w - m, m, -1, 1),
                                  (m, h - m, 1, -1), (w - m, h - m, -1, -1)):
-            cv2.line(frame, (cx, cy), (cx + sx * L, cy), color, 1, cv2.LINE_AA)
-            cv2.line(frame, (cx, cy), (cx, cy + sy * L), color, 1, cv2.LINE_AA)
+            cv2.line(frame, (cx, cy), (cx + sx * L, cy), color, 2, cv2.LINE_AA)
+            cv2.line(frame, (cx, cy), (cx, cy + sy * L), color, 2, cv2.LINE_AA)
 
 
     def mode_color(self):
@@ -1521,26 +1522,26 @@ class DroneTracker:
         if self.show_sky:
             self._draw_sky(frame, accent)
 
-        self._draw_frame_ticks(frame, self.C_DIM)
-        self._reticle(frame, cx_f, cy_f, self.mode_color())
+        self._draw_frame_ticks(frame, self.C_AIM)
+        self._reticle(frame, cx_f, cy_f, self.C_AIM)
 
         if roi and self.state == "PREDICT":
-            self._corner_box(frame, roi[0], roi[1], roi[2], roi[3], self.C_DIM, 10, 1)
+            self._corner_box(frame, roi[0], roi[1], roi[2], roi[3], self.C_AIM, 10, 2)
 
         if pos:
             px, py = int(pos[0]), int(pos[1])
 
-            self._dashed(frame, (cx_f, cy_f), (px, py), self.mode_color(), thick=1)
+            self._dashed(frame, (cx_f, cy_f), (px, py), self.C_AIM, thick=2)
 
             if self.state == "PREDICT":
                 sx, sy = self.kalman.pos_sigma()
                 cv2.ellipse(frame, (px, py),
                             (max(12, int(sx * 3)), max(12, int(sy * 3))),
-                            0, 0, 360, self.C_PREDICT, 1, cv2.LINE_AA)
+                            0, 0, 360, self.C_AIM, 2, cv2.LINE_AA)
 
             bw, bh = (self.last_bbox[2], self.last_bbox[3]) if self.last_bbox else (20, 20)
             rad = int(max(14, max(bw, bh) * 0.62 + 6))
-            mc = self.mode_color()
+            mc = self.C_AIM
             if self.state == "PREDICT":
                 for a0 in range(0, 360, 40):
                     cv2.ellipse(frame, (px, py), (rad, rad), 0, a0, a0 + 22,
@@ -1556,7 +1557,7 @@ class DroneTracker:
             vx, vy = self.kalman.velocity()
             if np.hypot(vx, vy) > 0.5:
                 tip = (int(px + vx * 8), int(py + vy * 8))
-                cv2.arrowedLine(frame, (px, py), tip, self.C_HUD, 1,
+                cv2.arrowedLine(frame, (px, py), tip, self.C_AIM, 2,
                                 tipLength=0.3, line_type=cv2.LINE_AA)
 
         self._draw_header(frame, accent)
@@ -1837,6 +1838,20 @@ class DroneTracker:
 
         period = self.skip_frames + 1
 
+        if cap is None and os.environ.get("WASP_NO_CAMERA") != "1":
+            # A cold boot can start this process before the CSI node is ready.
+            deadline = perf_counter() + 45.0
+            while cap is None and perf_counter() < deadline:
+                sleep(2.0)
+                try:
+                    cap, src_fps, _source_label = self._open_capture()
+                except RuntimeError:
+                    continue
+                src_fps = min(float(src_fps), float(self.REF_FPS))
+                self.cam_error = ""
+                pad = max(1, int(round(self.record_pad_sec * src_fps)))
+                pre_buf = deque(maxlen=pad)
+
         if cap is None:
             # /state and /cmd stay up while the CSI port is dead.
             try:
@@ -2039,10 +2054,10 @@ def env_bool(name: str, default: bool) -> bool:
 @dataclass
 class CameraConfig:
     sensor_id: int = int(os.getenv("CAM_SENSOR_ID", "0"))
-    sensor_mode: int = int(os.getenv("CAM_SENSOR_MODE", "3"))
+    sensor_mode: int = int(os.getenv("CAM_SENSOR_MODE", "0"))
 
-    width: int = int(os.getenv("CAM_WIDTH", "1280"))
-    height: int = int(os.getenv("CAM_HEIGHT", "960"))
+    width: int = int(os.getenv("CAM_WIDTH", "3840"))
+    height: int = int(os.getenv("CAM_HEIGHT", "2160"))
     fps: int = int(os.getenv("CAM_FPS", "30"))
 
     flip_method: int = int(os.getenv("CAM_FLIP_METHOD", "0"))
@@ -2065,10 +2080,13 @@ class CameraConfig:
     sync: bool = env_bool("CAM_SYNC", False)
 
 
+# 30 is the IMX477 mode 0 frame, 3840x2160 at 30, and the only one this
+# Jetson opens. 21 and 60 keep the old IMX219 sizes for the checks.
 CAM_MODES = {
     21: dict(crop=(1.0, 1.0),
              sensor_mode=0, width=3280, height=2464, fps=21),
-    30: dict(crop=(1.0, 1.0)),
+    30: dict(crop=(1.0, 1.0),
+             sensor_mode=0, width=3840, height=2160, fps=30),
     60: dict(crop=(2560 / 3280, 1440 / 2464),
              sensor_mode=4, width=1280, height=720, fps=60),
 }

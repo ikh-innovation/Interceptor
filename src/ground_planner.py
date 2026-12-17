@@ -1325,7 +1325,7 @@ main { flex:1; display:flex; min-height:0; position:relative; }
 #ask button { flex:1; border-radius:8px; padding:8px 10px; font-weight:700; cursor:pointer; font:inherit; }
 #ask-yes { background:var(--navy); color:#fff; }
 #ask-no { background:#f2f3f5; color:var(--text); }
-aside { width:320px; background:var(--panel); border-left:1px solid var(--line);
+aside { width:480px; background:var(--panel); border-left:1px solid var(--line);
   display:flex; flex-direction:column; min-height:0; }
 .side { padding:16px; overflow:auto; display:flex; flex-direction:column; gap:14px; }
 h2 { margin:0 0 8px; font-size:11px; font-weight:700; letter-spacing:.08em;
@@ -1346,9 +1346,10 @@ select { width:100%; margin-top:4px; background:#fff; color:var(--text);
 .inline input { flex:1; }
 #connect { background:var(--navy); color:#fff; border-radius:8px; padding:8px 12px; font-weight:650; }
 #connect:hover { background:#16184a; }
-.camwrap { position:relative; height:168px; border-radius:12px; overflow:hidden;
+.camwrap { position:relative; width:100%; height:448px; flex:0 0 auto; border-radius:12px; overflow:hidden;
   background:#0e1014; border:1px solid var(--line); }
 #cam { width:100%; height:100%; object-fit:contain; background:#000; }
+#cam[hidden], #cam-empty[hidden] { display:none !important; }
 #cam-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
   color:#9aa3ad; font-size:13px; }
 #armed { display:none; text-align:center; font-weight:750; letter-spacing:.08em; color:#fff;

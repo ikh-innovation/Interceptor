@@ -174,8 +174,9 @@ check(f"60: frame counts keep their time (20 at 30 Hz: {f30}, at 45 Hz: {f45}, a
       f30 == 20 and f45 == 30 and f22 == 20)
 t._apply_cam_mode(30)
 p = t.camera_pipeline
-check("back to 30: sensor mode 3, 1280x960 at 30/1, 640 x 640, the law's full view exactly",
-      "sensor-mode=3" in p and "height=960" in p and "framerate=30/1" in p and t.display_size == (640, 640)
+check("back to 30: sensor mode 0, 3840x2160 at 30/1, 640 x 640, the law's full view exactly",
+      "sensor-mode=0" in p and "width=3840" in p and "height=2160" in p
+      and "framerate=30/1" in p and t.display_size == (640, 640)
       and t.ap.law.h_fov == math.radians(62.2) and t.ap.law.v_fov == math.radians(48.8), p)
 t._ui_fps = 45.0
 check("30: frame counts are what they always were", t._frames(20) == 20 and t._frames(3) == 3)
@@ -184,9 +185,11 @@ small30 = t._target_is_small()
 t._apply_cam_mode(60)
 check("a 30 px target is 'small' (zoom) in both modes: the same pixels", small30 and t._target_is_small())
 t._cam_busy, t._cam_req, t._last_sent, t.cam_mode = False, None, False, 30
-check("phone: 60 accepted, 45 / 'x' refused", t.set_camera("60") == "" and t._cam_req == 60
-      and t.set_camera("45") != "" and t.set_camera("x") != "")
-check("phone: 21 (full 8 MP) accepted", t.set_camera("21") == "" and t._cam_req == 21)
+check("phone: 30 stays, 21 / 60 / 45 / x are refused",
+      t.set_camera("30") == "" and t._cam_req is None
+      and t.set_camera("60") != "" and t.set_camera("21") != ""
+      and t.set_camera("45") != "" and t.set_camera("x") != ""
+      and t._cam_req is None)
 t._apply_cam_mode(21)
 p = t.camera_pipeline
 check("21: sensor mode 0, the full 3280x2464 sensor at 21/1, 640 x 640, the law's full view exactly",

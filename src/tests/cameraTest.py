@@ -9,9 +9,9 @@ from pathlib import Path
 import cv2
 
 SENSOR_ID   = int(os.getenv("CAM_SENSOR_ID", "0"))
-SENSOR_MODE = int(os.getenv("CAM_SENSOR_MODE", "3"))
-WIDTH       = int(os.getenv("CAM_WIDTH", "1280"))
-HEIGHT      = int(os.getenv("CAM_HEIGHT", "960"))
+SENSOR_MODE = int(os.getenv("CAM_SENSOR_MODE", "0"))
+WIDTH       = int(os.getenv("CAM_WIDTH", "3840"))
+HEIGHT      = int(os.getenv("CAM_HEIGHT", "2160"))
 FPS         = int(os.getenv("CAM_FPS", "30"))
 FLIP        = int(os.getenv("CAM_FLIP_METHOD", "0"))
 
