@@ -2,13 +2,22 @@
 
 ArduCopter settings for the Seeker drone (Wi-Fi target follower): what the app and
 the pilot's takeover need, and what the pilot decides.
-"Now" is the reference file `deploy/fc/TBS_LUCID_H7_2026-10-28.param` (the TBS LUCID
-H7 read back on 2026-10-28, GPS and compass on).
+The full current list is `readme/TBS_LUCID_H7_2026-12-18.param`. It was read live
+on 2026-12-18 from the connected TBS Lucid H7 (Copter 4.6.1, disarmed, 1285
+parameters). The read did not write anything to the board.
 
-`src/tests/fc_param_check.py` compares an FC with that file and writes the differences
-one by one (`--apply`). Or change parameters in Mission Planner / QGC (Full Parameter
-List → Write Params → Refresh Params, and check that the value stuck). Then restart the
-app (`systemctl --user restart wasp-tracker`): it reads the parameters when it connects.
+On that read the board was holding `WPNAV_SPEED` 3500, `WPNAV_ACCEL` 566,
+`WPNAV_SPEED_UP` 1000, `WPNAV_SPEED_DN` 1000, `WPNAV_ACCEL_Z` 400, `WPNAV_JERK` 2,
+`ANGLE_MAX` 3000, `PSC_JERK_XY` 5, `PSC_JERK_Z` 5, `GUID_TIMEOUT` 3,
+`FS_GCS_ENABLE` 0 and `RTL_SPEED` 0.
+
+The "Now" column in the tables below is the older reference
+`deploy/fc/TBS_LUCID_H7_2026-10-28.param` (read back on 2026-10-28, GPS and compass
+on). `src/tests/fc_param_check.py` still compares an FC with that October file and
+writes the differences one by one (`--apply`). Or change parameters in Mission
+Planner / QGC (Full Parameter List → Write Params → Refresh Params, and check that
+the value stuck). Then restart the app (`systemctl --user restart wasp-tracker`):
+it reads the parameters when it connects.
 
 ## 1. Required: the app and the pilot's takeover
 
