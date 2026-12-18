@@ -1464,8 +1464,14 @@ class DroneTracker:
             raise ValueError("unknown command")
         return ""
 
+    def _guide_sight(self, fused, detected, cx, cy):
+        """Steer on a real box. A Kalman prediction stays on the picture."""
+        if not detected:
+            return
+        self._tell_target(fused, cx, cy)
+
     def _tell_target(self, fused, cx, cy):
-        """Hand the box, or the tracker's prediction of it, to the GUIDED follower.
+        """Hand a real box to the GUIDED follower.
 
         A frame with no box does not clear the last one. While looking, the
         follower keeps that aim for two seconds and then goes back to the
@@ -1932,6 +1938,7 @@ class DroneTracker:
                     self._ui_fps = 0.9 * self._ui_fps + 0.1 * (1.0 / _d)
             self._t_ui_prev = t_cap
 
+            detected = False
             if is_yolo_frame:
                 fused, _t_kf, _t_yolo, roi, detected = self._process(
                     frame_full, frame_disp, capture_t=t_cap)
@@ -1973,7 +1980,7 @@ class DroneTracker:
                 if fused:
                     target_off = (fused[0] - cx_f, fused[1] - cy_f)
 
-            self._tell_target(fused, cx_f, cy_f)
+            self._guide_sight(fused, detected, cx_f, cy_f)
 
             actually_sent = self.ap.steering
             self._last_sent = bool(actually_sent)

@@ -317,6 +317,9 @@ HTML = r"""<!DOCTYPE html>
     color: #070835; border-radius: 8px; padding: 6px 10px; font: inherit;
     font-weight: 650; cursor: pointer; }
   .readout { font-variant-numeric: tabular-nums; white-space: pre-line; color: #14161c; }
+  #att { width: 100%; height: auto; background: #fff; border: 1px solid #e4e7ec;
+    border-radius: 8px; margin: 0 0 6px; display: block; }
+  #attnote { font-size: 12px; color: #5e6872; margin-top: 0; }
   .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
   .nm { font-weight: 650; }
   .sub { display: block; color: #5e6872; font-size: 12px; }
@@ -340,6 +343,8 @@ HTML = r"""<!DOCTYPE html>
   <p><span class="swatch" style="background:#0e7490"></span>command toward the box, on the point under the cursor. Longer is a faster command.</p>
   <p>__NOTE__</p>
   <div id="runs"></div>
+  <canvas id="att" width="268" height="108"></canvas>
+  <p class="readout" id="attnote">Blue roll, red pitch, green how far the nose has turned. The orange line is this moment.</p>
   <p class="readout" id="readout"></p>
   <p><button class="step" id="prev" type="button">Previous second</button><button class="step" id="next" type="button">Next second</button></p>
 </aside>
@@ -608,7 +613,65 @@ function show(i) {
   if (velocity) lines.push(velocity);
   lines.push(where);
   readout.textContent = lines.join("\n");
+  drawAtt();
   draw();
+}
+function drawAtt() {
+  const el = document.getElementById("att");
+  if (!el || !FLIGHT.length) return;
+  const w = el.width, h = el.height, g = el.getContext("2d");
+  g.clearRect(0, 0, w, h);
+  const yaw = [0];
+  for (let i = 1; i < FLIGHT.length; i++) {
+    let d = (FLIGHT[i].yaw || 0) - (FLIGHT[i - 1].yaw || 0);
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    yaw.push(yaw[i - 1] + d);
+  }
+  const series = [
+    ["roll", "#1a5276", FLIGHT.map(p => p.roll || 0)],
+    ["pitch", "#922b21", FLIGHT.map(p => p.pitch || 0)],
+    ["yaw", "#196f3d", yaw],
+  ];
+  const rowH = h / 3;
+  series.forEach((s, k) => {
+    const top = k * rowH;
+    const vals = s[2];
+    let m = 8;
+    vals.forEach(v => { m = Math.max(m, Math.abs(v)); });
+    g.fillStyle = "#f7f8fb";
+    g.fillRect(36, top + 3, w - 40, rowH - 6);
+    g.strokeStyle = "#e4e7ec";
+    g.beginPath();
+    g.moveTo(36, top + rowH / 2);
+    g.lineTo(w - 4, top + rowH / 2);
+    g.stroke();
+    g.strokeStyle = s[1];
+    g.lineWidth = 1.4;
+    g.beginPath();
+    vals.forEach((v, i) => {
+      const x = 36 + (w - 40) * (i / Math.max(1, vals.length - 1));
+      const y = top + rowH / 2 - (v / m) * (rowH * 0.36);
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    });
+    g.stroke();
+    const x = 36 + (w - 40) * (selected / Math.max(1, FLIGHT.length - 1));
+    g.strokeStyle = "#e67e22";
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(x, top + 4);
+    g.lineTo(x, top + rowH - 4);
+    g.stroke();
+    const now = vals[Math.max(0, Math.min(vals.length - 1, selected))] || 0;
+    g.fillStyle = "#14161c";
+    g.font = "11px sans-serif";
+    g.textAlign = "left";
+    g.textBaseline = "middle";
+    g.fillText(s[0], 1, top + rowH / 2);
+    g.fillStyle = s[1];
+    g.textAlign = "right";
+    g.fillText((now >= 0 ? "+" : "") + now.toFixed(0) + "°", w - 6, top + 11);
+  });
 }
 function nearest(mx, my) {
   const proj = FLIGHT.map(project);

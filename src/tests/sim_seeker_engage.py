@@ -32,6 +32,9 @@ G = 9.80665
 YAW_RATE = math.radians(180.0)
 ATT_TAU = 0.12
 P_POS = 1.0
+# PSC_VELXY_P, and PSC_VELXY_FF is 0. A 1 m/s speed error asks for 2 m/s².
+# The accel still cannot pass the WPNAV accel loaded on the craft.
+P_VEL = 2.0
 
 HALF_H = math.radians(H_FOV_DEG) / 2.0
 HALF_V = math.radians(V_FOV_DEG) / 2.0
@@ -189,8 +192,22 @@ class Craft:
                 vn_d *= speed_xy / sp
                 ve_d *= speed_xy / sp
             vd_d = clamp(P_POS * (self.alt - alt_d), -speed_up, speed_dn)
-        self.vn += clamp(vn_d - self.vn, -a_xy * dt, a_xy * dt)
-        self.ve += clamp(ve_d - self.ve, -a_xy * dt, a_xy * dt)
+        dvn = vn_d - self.vn
+        dve = ve_d - self.ve
+        an = P_VEL * dvn
+        ae = P_VEL * dve
+        if getattr(self, "vector_accel", False):
+            # One tilt budget, the way ANGLE_MAX works: north and east share
+            # a_xy. The default plant still limits each axis on its own.
+            mag = math.hypot(an, ae)
+            if mag > a_xy > 0.0:
+                an *= a_xy / mag
+                ae *= a_xy / mag
+        else:
+            an = clamp(an, -a_xy, a_xy)
+            ae = clamp(ae, -a_xy, a_xy)
+        self.vn += an * dt
+        self.ve += ae * dt
         self.vd += clamp(vd_d - self.vd, -a_z * dt, a_z * dt)
         # Drag toward the wind. The default is a light east wind. A 1 m/s²
         # position hold can still reject that. The lean is real.
