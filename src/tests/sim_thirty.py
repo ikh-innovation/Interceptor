@@ -120,6 +120,9 @@ def _command_arrow(craft):
 
 def run_case(case):
     craft = sim.Craft()
+    # The 30° lean is one acceleration vector. North and east share it, so a
+    # command that is much faster than the aircraft cannot also turn hard.
+    craft.vector_accel = True
     if case.get("wind") is not None:
         craft.wind = case["wind"]
     fc = sim.SimFC(craft)
@@ -168,7 +171,12 @@ def run_case(case):
         wt.cycle(t, mission)
         if wt.state in ("LOOK", "ENGAGE"):
             saw_visual = True
-        record = (i % 5 == 0) or hit or wt.state in ("RTL", "LAND") or i == steps - 1
+        # A viewing case can fly past a 1 m pass. Recording every step after
+        # that pass would bloat the page, so only the cases that stop there
+        # keep the extra sample.
+        record = (i % 5 == 0) or wt.state in ("RTL", "LAND") or i == steps - 1
+        if case.get("stop_on_hit", True):
+            record = record or hit
         if record:
             aim, cmd = _command_arrow(craft)
             dist = sim.dist3(here, tgt)
@@ -195,7 +203,7 @@ def run_case(case):
                 rng=round(dist, 1),
                 tgt=dict(e=round(tgt[1], 2), n=round(tgt[0], 2), alt=round(tgt[2], 2)),
             ))
-        if hit or wt.state in ("RTL", "LAND"):
+        if wt.state in ("RTL", "LAND") or (case.get("stop_on_hit", True) and hit):
             stop = True
         elif (saw_visual and wt.state == "FOLLOWING" and acquire_t is not None
               and elapsed > acquire_t + 2.0):
