@@ -569,7 +569,13 @@ class FlightPublishTests(unittest.TestCase):
             self.assertNotIn("time", cleaned["days"][0]["flights"][0])
             self.assertEqual([item["name"] for item in first["days"][1]["flights"]],
                              ["flight_1_2026-12-01.html", "flight_2_2026-12-01.html"])
-            page_path = os.path.join(out, "2026-12-14", "flight_1_2026-12-14.html")
+            page_path = os.path.join(out, "2026-12-14", "flight_1", "flight_1_2026-12-14.html")
+            copy_path = os.path.join(out, "2026-12-14", "flight_1", "flight_1_2026-12-14.csv")
+            link_path = os.path.join(out, "2026-12-14", "flight_1_2026-12-14.html")
+            self.assertTrue(os.path.islink(link_path))
+            self.assertEqual(os.path.realpath(link_path), os.path.realpath(page_path))
+            with open(copy_path) as handle:
+                self.assertEqual(handle.read(), good)
             with open(page_path) as handle:
                 page = handle.read()
             self.assertIn("#E6B000", page)
@@ -589,6 +595,7 @@ class FlightPublishTests(unittest.TestCase):
             second = fr.publish_all(logs, out)
             self.assertEqual(second["days"], first["days"])
             self.assertEqual(os.path.getmtime(page_path), written)
+            self.assertTrue(os.path.isfile(copy_path))
             orig = mjpeg_stream.FLIGHT_ROOT
             mjpeg_stream.FLIGHT_ROOT = __import__("pathlib").Path(out)
             try:
@@ -602,6 +609,93 @@ class FlightPublishTests(unittest.TestCase):
                 mjpeg_stream.FLIGHT_ROOT = orig
         finally:
             import shutil
+            shutil.rmtree(root)
+
+    def test_a_controller_log_lands_in_its_run_and_a_gap_is_not_kept(self):
+        import flight_reconstruction as fr
+        from datetime import datetime
+
+        noon = datetime(2026, 12, 17, 10, 43, 58)
+        later = datetime(2026, 12, 17, 11, 13, 48)
+        runs = [(noon, "flight_4"), (later, "flight_5")]
+        self.assertEqual(fr.match_bin_flight(noon.timestamp() + 30, runs), "flight_4")
+        self.assertEqual(fr.match_bin_flight(later.timestamp() - 20, runs), "flight_5")
+        self.assertIsNone(fr.match_bin_flight(0, runs))
+        self.assertIsNone(fr.match_bin_flight(later.timestamp() + 40 * 60, runs))
+
+        class Msg:
+            def __init__(self, ofs, data):
+                self.id = 7
+                self.ofs = ofs
+                self.count = len(data)
+                self.data = data
+
+        class Board:
+            def __init__(self, blob, hole):
+                self.blob = blob
+                self.hole = hole
+                self.queue = []
+                self.saw_hole = False
+                self.ended = 0
+                self.target_system = 1
+                self.target_component = 1
+                self.mav = self
+
+            def log_request_data_send(self, _sys, _comp, _log_id, ofs, count):
+                pos = ofs
+                end = min(ofs + count, len(self.blob))
+                while pos < end:
+                    n = min(90, end - pos)
+                    if pos == self.hole and not self.saw_hole:
+                        self.saw_hole = True
+                        pos += n
+                        continue
+                    self.queue.append(Msg(pos, self.blob[pos:pos + n]))
+                    pos += n
+
+            def log_request_end_send(self, _sys, _comp):
+                self.ended += 1
+
+            def recv_match(self, type, blocking, timeout):
+                if self.queue:
+                    return self.queue.pop(0)
+                return None
+
+        root = tempfile.mkdtemp()
+        try:
+            blob = bytes(range(256)) * 2
+            board = Board(blob, hole=90)
+            dest = os.path.join(root, "fc_00000007.bin")
+            self.assertTrue(fr._download_bin(board, 7, len(blob), dest))
+            with open(dest, "rb") as handle:
+                self.assertEqual(handle.read(), blob)
+            self.assertEqual(board.ended, 1)
+            self.assertFalse(os.path.exists(dest + ".partial"))
+
+            stuck = Board(blob, hole=90)
+            stuck.saw_hole = True
+            missing = os.path.join(root, "fc_00000008.bin")
+            self.assertFalse(fr._download_bin(stuck, 8, len(blob), missing))
+            self.assertFalse(os.path.exists(missing))
+            self.assertFalse(os.path.exists(missing + ".partial"))
+            self.assertEqual(stuck.ended, 1)
+
+            logs = os.path.join(root, "logs")
+            out = os.path.join(root, "by_day")
+            os.makedirs(logs)
+            with open(os.path.join(logs, "control_20261217_104358.csv"), "w") as handle:
+                handle.write("t_s,north_m,east_m,alt_m,mode\n0,0,0,10,GUIDED\n1,1,0,11,GUIDED\n")
+            fr.publish_all(logs, out)
+            run = os.path.join(out, "2026-12-17", "flight_1")
+            kept = os.path.join(run, "fc_00000001.bin")
+            with open(kept, "wb") as handle:
+                handle.write(b"bin")
+            os.remove(os.path.join(logs, "control_20261217_104358.csv"))
+            fr.publish_all(logs, out)
+            self.assertFalse(os.path.exists(os.path.join(run, "flight_1_2026-12-17.html")))
+            with open(kept, "rb") as handle:
+                self.assertEqual(handle.read(), b"bin")
+        finally:
             shutil.rmtree(root)
 
 

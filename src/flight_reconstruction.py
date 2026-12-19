@@ -15,10 +15,12 @@ file still shows the box on another computer. trajectory.png is the
 still. frames/ keeps the same white tiles on disk.
 
 --publish reads every src/data/control_YYYYMMDD_HHMMSS.csv and writes
-flight_reconstruction/by_day/YYYY-MM-DD/flight_N_YYYY-MM-DD.html.
-flight_1 is the earliest log that day. index.json lists the days with
-the newest day first. A page that already matches its log is left as
-it is. This path writes the HTML only.
+flight_reconstruction/by_day/YYYY-MM-DD/flight_N/flight_N_YYYY-MM-DD.html.
+That same run folder gets the csv copy, and is where the controller's
+.bin log for that flight is kept. flight_1 is the earliest log that
+day. index.json lists the days with the newest day first. A page that
+already matches its log is left as it is. The csv copy is refreshed
+when the log changes.
 
 The tiles have no camera picture. They only show where the box sat
 relative to the center. Roll, pitch, yaw and throttle stay on the path.
@@ -1444,14 +1446,81 @@ def _load_flight(path):
     return points
 
 
+def _log_copy(html_path):
+    """The control log that built this page, sitting next to it."""
+    return Path(html_path).with_suffix(".csv")
+
+
+def _place_log(html_path, src):
+    """Copy the control log beside its page. Same bytes, same name stem."""
+    dest = _log_copy(html_path)
+    try:
+        if dest.is_file() and dest.stat().st_size == src.stat().st_size:
+            return
+        shutil.copy2(src, dest)
+    except OSError as exc:
+        print("publish csv %s: %s" % (src.name, exc), flush=True)
+
+
+def _run_dir(day_dir, number):
+    """One folder per flight that day. The page, the csv, and the .bin live here."""
+    path = Path(day_dir) / ("flight_%d" % number)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _link_flat(html_path):
+    """The planner asks for by_day/DAY/name. That name points into the run folder."""
+    html_path = Path(html_path)
+    link = html_path.parent.parent / html_path.name
+    target = Path(html_path.parent.name) / html_path.name
+    try:
+        if link.is_symlink() and link.readlink() == target:
+            return
+        if link.exists() and not link.is_symlink():
+            return
+        if link.is_symlink():
+            link.unlink()
+        link.symlink_to(target)
+    except OSError as exc:
+        print("publish link %s: %s" % (link.name, exc), flush=True)
+
+
+def _drop_page(html_path):
+    html_path = Path(html_path)
+    if html_path.is_file():
+        html_path.unlink()
+    for extra in (html_path.with_suffix(".src"), _log_copy(html_path)):
+        if extra.is_file():
+            extra.unlink()
+    parent = html_path.parent
+    if parent.name.startswith("flight_"):
+        try:
+            parent.rmdir()
+        except OSError:
+            pass
+
+
+def _pages(day_dir):
+    """Pages written flat, and pages inside flight_N/."""
+    found = list(day_dir.glob("flight_*.html"))
+    found.extend(day_dir.glob("flight_*/flight_*.html"))
+    return found
+
+
 def _drop_day(day_dir):
-    for html in day_dir.glob("flight_*.html"):
-        html.unlink()
-        mark = html.with_suffix(".src")
-        if mark.is_file():
-            mark.unlink()
-    for mark in day_dir.glob("flight_*.src"):
-        mark.unlink()
+    for html in _pages(day_dir):
+        _drop_page(html)
+    for pattern in ("flight_*.src", "flight_*/flight_*.src",
+                    "flight_*.csv", "flight_*/flight_*.csv"):
+        for extra in day_dir.glob(pattern):
+            extra.unlink()
+    for run in day_dir.glob("flight_*"):
+        if run.is_dir():
+            try:
+                run.rmdir()
+            except OSError:
+                pass
     try:
         day_dir.rmdir()
     except OSError:
@@ -1494,13 +1563,15 @@ def publish_all(log_dir=None, out_root=None):
         for path in groups[day]:
             number += 1
             name = "flight_%d_%s.html" % (number, day)
-            dest = day_dir / name
+            dest = _run_dir(day_dir, number) / name
             if not _has_track(path):
                 number -= 1
                 failed += 1
                 print("publish skip %s: no position" % path.name, flush=True)
                 continue
             if _html_fresh(dest, path):
+                _place_log(dest, path)
+                _link_flat(dest)
                 keep.add(name)
                 flights.append({"n": number, "name": name, "time": _flight_time(path)})
                 skipped += 1
@@ -1512,22 +1583,23 @@ def publish_all(log_dir=None, out_root=None):
                 failed += 1
                 print("publish skip %s: %s" % (path.name, exc), flush=True)
                 continue
-            write_html(points, day_dir, name[:-5], name)
+            write_html(points, dest.parent, name[:-5], name)
             _remember_source(dest, path)
+            _place_log(dest, path)
+            _link_flat(dest)
             keep.add(name)
             flights.append({"n": number, "name": name, "time": _flight_time(path)})
             built += 1
             print("publish %s" % dest, flush=True)
-        for old in list(day_dir.glob("flight_*.html")):
+        for old in _pages(day_dir):
             if old.name in keep:
                 continue
-            old.unlink()
-            mark = old.with_suffix(".src")
-            if mark.is_file():
-                mark.unlink()
-        for mark in list(day_dir.glob("flight_*.src")):
-            if mark.with_suffix(".html").name not in keep:
-                mark.unlink()
+            _drop_page(old)
+        for pattern in ("flight_*.src", "flight_*/flight_*.src",
+                        "flight_*.csv", "flight_*/flight_*.csv"):
+            for extra in list(day_dir.glob(pattern)):
+                if extra.with_suffix(".html").name not in keep:
+                    extra.unlink()
         if flights:
             days.append({"date": day, "flights": flights})
         _write_index(by_day, days)
@@ -1576,9 +1648,196 @@ def write_psc_sample(directory=None):
     return directory / "psc_sample.html"
 
 
+def _fc_side_port():
+    """The controller's second USB port. The tracker owns the first one."""
+    by_id = Path("/dev/serial/by-id")
+    if by_id.is_dir():
+        found = sorted(by_id.glob("usb-ArduPilot_*-if02"))
+        if found:
+            return str(found[0])
+    if Path("/dev/ttyACM1").exists():
+        return "/dev/ttyACM1"
+    return None
+
+
+def match_bin_flight(log_utc, flights, window_s=15 * 60):
+    """Pick the run whose start is closest to this log, within the window.
+
+    log_utc is Unix time. flights is (local start, run folder). A log with
+    no clock, or one far from every flight, matches nothing.
+    """
+    if not log_utc:
+        return None
+    from datetime import datetime
+    stamp = datetime.fromtimestamp(int(log_utc))
+    best = None
+    best_gap = None
+    for start, run in flights:
+        gap = abs((stamp - start).total_seconds())
+        if gap > window_s:
+            continue
+        if best_gap is None or gap < best_gap:
+            best, best_gap = run, gap
+    return best
+
+
+def _flights_for_bins(by_day):
+    from datetime import datetime
+    found = []
+    for mark in Path(by_day).glob("*/*/flight_*.src"):
+        parts = mark.read_text().split()
+        if not parts:
+            continue
+        matched = _STAMP.match(parts[0])
+        if not matched:
+            continue
+        y, mo, d, clock = matched.group(1, 2, 3, 4)
+        start = datetime(int(y), int(mo), int(d),
+                         int(clock[0:2]), int(clock[2:4]), int(clock[4:6]))
+        found.append((start, mark.parent))
+    return found
+
+
+def _list_fc_logs(master, wait_s=6.0):
+    master.mav.log_request_list_send(
+        master.target_system, master.target_component, 0, 0xFFFF)
+    logs = {}
+    deadline = time.time() + wait_s
+    while time.time() < deadline:
+        msg = master.recv_match(type="LOG_ENTRY", blocking=True, timeout=1)
+        if msg is None:
+            if logs:
+                break
+            continue
+        logs[int(msg.id)] = (int(msg.time_utc), int(msg.size), int(msg.num_logs))
+        deadline = time.time() + 1.5
+        num = int(msg.num_logs)
+        if num > 0 and len(logs) >= num:
+            break
+    return logs
+
+
+def _contiguous(parts, start):
+    """How far the saved blocks reach with no hole."""
+    end = start
+    while end in parts:
+        end += len(parts[end])
+    return end
+
+
+def _download_bin(master, log_id, size, dest):
+    """Save one controller log. A short file is removed rather than kept.
+
+    Each request asks for a window. The board answers in 90-byte pieces.
+    Only a run of pieces with no gap is written, then the next request
+    starts at the first missing byte.
+    """
+    dest = Path(dest)
+    partial = dest.with_suffix(dest.suffix + ".partial")
+    window = 90 * 10
+    parts = {}
+    written = 0
+    stall = 0
+    try:
+        with partial.open("wb") as handle:
+            while written < size and stall < 8:
+                count = min(window, size - written)
+                master.mav.log_request_data_send(
+                    master.target_system, master.target_component,
+                    log_id, written, count)
+                got = False
+                while True:
+                    msg = master.recv_match(
+                        type="LOG_DATA", blocking=True,
+                        timeout=0.5 if got else 2.0)
+                    if msg is None:
+                        break
+                    if int(msg.id) != log_id:
+                        continue
+                    data = bytes(msg.data[:int(msg.count)])
+                    ofs = int(msg.ofs)
+                    if not data or ofs < written or ofs >= size:
+                        continue
+                    parts[ofs] = data
+                    got = True
+                    if _contiguous(parts, written) >= written + count:
+                        break
+                if _contiguous(parts, written) == written:
+                    stall += 1
+                    continue
+                stall = 0
+                while written in parts:
+                    block = parts.pop(written)
+                    handle.write(block)
+                    written += len(block)
+        if written < size:
+            partial.unlink(missing_ok=True)
+            print("bin %d short, left on the board" % log_id, flush=True)
+            return False
+        partial.replace(dest)
+        return True
+    finally:
+        try:
+            master.mav.log_request_end_send(
+                master.target_system, master.target_component)
+        except Exception:
+            pass
+
+
+def pull_fc_bins(by_day=None):
+    """Copy the board's .bin logs into the flight folder they belong to.
+
+    Uses the second USB port. Nothing is pulled while the aircraft is armed,
+    and a log that is already saved is left alone. The board currently has
+    to be logging to its card; this only copies what is already there.
+    """
+    by_day = Path(by_day) if by_day else (OUT_ROOT / "by_day")
+    port = _fc_side_port()
+    if port is None:
+        print("bin pull: controller port not present", flush=True)
+        return 0
+    try:
+        from pymavlink import mavutil
+    except ImportError:
+        print("bin pull: pymavlink missing", flush=True)
+        return 0
+    master = mavutil.mavlink_connection(port, baud=115200, source_system=255)
+    try:
+        hb = master.wait_heartbeat(timeout=5)
+        if hb is None:
+            print("bin pull: no heartbeat", flush=True)
+            return 0
+        if hb.base_mode & 0x80:
+            print("bin pull: armed, left the logs on the board", flush=True)
+            return 0
+        logs = _list_fc_logs(master)
+        flights = _flights_for_bins(by_day)
+        saved = 0
+        for log_id, (utc, size, _num) in sorted(logs.items()):
+            if log_id == 0 or size <= 0:
+                continue
+            run = match_bin_flight(utc, flights)
+            if run is None:
+                run = by_day / "unmatched"
+                run.mkdir(parents=True, exist_ok=True)
+                print("bin %d matches no flight" % log_id, flush=True)
+            dest = run / ("fc_%08d.bin" % log_id)
+            if dest.is_file() and dest.stat().st_size == size:
+                continue
+            print("bin %d -> %s" % (log_id, dest), flush=True)
+            if _download_bin(master, log_id, size, dest):
+                saved += 1
+        if not any(size > 0 for _utc, size, _num in logs.values()):
+            print("bin pull: board has no logs", flush=True)
+        return saved
+    finally:
+        master.close()
+
+
 def main(argv):
     if "--publish" in argv:
         publish_all()
+        pull_fc_bins()
         return
     if "--psc-sample" in argv:
         print(write_psc_sample())

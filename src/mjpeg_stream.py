@@ -48,10 +48,13 @@ def flight_file(day, name):
     if not name.endswith("_" + day + ".html"):
         return None
     root = FLIGHT_ROOT.resolve()
-    path = (root / day / name).resolve()
-    if root not in path.parents or not path.is_file():
-        return None
-    return path
+    run = name[:name.rfind("_" + day)]
+    for relative in (Path(day) / name, Path(day) / run / name):
+        path = (root / relative).resolve()
+        if root not in path.parents or not path.is_file():
+            continue
+        return path
+    return None
 
 _BOUNDARY = "seekerframe"
 
