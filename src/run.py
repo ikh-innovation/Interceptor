@@ -141,6 +141,8 @@ CAM_DEV  = os.environ.get("CAM_DEV", "/dev/video0")
 
 UDP_MP      = "127.0.0.1:14550"
 UDP_TRACKER = "127.0.0.1:14551"
+FC_BRIDGE   = os.environ.get("WASP_FC_BRIDGE") == "1"
+FC_BRIDGE_CONN = "udpin:127.0.0.1:14551"
 
 
 def info(m): pass
@@ -222,7 +224,7 @@ def wait_for_heartbeat(dev, tries=20):
     for attempt in range(1, tries + 1):
         m = None
         try:
-            m = mavutil.mavlink_connection(dev, baud=115200)
+            m = mavutil.mavlink_connection(dev, baud=115200) if not str(dev).startswith("udpin:") else mavutil.mavlink_connection(dev)
             hb = m.wait_heartbeat(timeout=3)
             if hb is not None:
 
@@ -540,7 +542,7 @@ def main():
 
     if not args.no_wait:
         dev = wait_for_fc_device()
-        if not wait_for_heartbeat(dev):
+        if not wait_for_heartbeat(FC_BRIDGE_CONN if FC_BRIDGE else dev):
 
 
 
@@ -566,7 +568,7 @@ def main():
 
 
     stop_router_or_die()
-    fw, detail = identify_firmware(FC_DEV, FC_BAUD)
+    fw, detail = identify_firmware(FC_BRIDGE_CONN if FC_BRIDGE else FC_DEV, FC_BAUD)
 
     if fw is None:
         die(f"nothing answered on {FC_DEV} — neither MAVLink nor MSP.\n"
@@ -621,10 +623,9 @@ def main():
 
 
 
-            if direct:
-
-
-
+            if FC_BRIDGE:
+                conn = FC_BRIDGE_CONN
+            elif direct:
                 conn = FC_DEV
             else:
 

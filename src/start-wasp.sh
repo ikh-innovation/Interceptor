@@ -36,6 +36,9 @@ if [ ! -e /dev/video0 ]; then
 fi
 
 mkdir -p "${HOME}/wasp-logs"
+# The FC has no SD card. Share the USB link and record the MAVLink .BIN stream.
+export WASP_FC_BRIDGE=1
+systemctl --user start wasp-fc-bridge.service wasp-bin-logger.service
 flock -n "${HOME}/wasp-logs/flights.lock" \
     python3 -u flight_reconstruction.py --publish \
     >> "${HOME}/wasp-logs/flights.log" 2>&1 &
