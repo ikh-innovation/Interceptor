@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from geofence import Geofence
 from mission import Mission, command, parse_fc_param
 from wifi_target import (
-    ALT_LIMIT, CAM_TILT_DEG, FENCE_MARGIN_M, H_FOV_DEG, LOOK_ENTRY_MPS, TAKEOFF_ALT,
+    ALT_LIMIT, CAM_TILT_DEG, FENCE_MARGIN_M, H_FOV_DEG, MAX_SPEED, TAKEOFF_ALT,
     V_FOV_DEG, WifiTarget,
 )
 
@@ -113,22 +113,24 @@ class WifiTargetTests(unittest.TestCase):
         self.assertIn("GPS", wt.error)
         self.assertFalse(fc.armed)
 
-    def test_auto_engage_search_is_slow_enough_for_the_lock(self):
+    def test_auto_engage_search_uses_the_approach_speed(self):
         wt, fc, mission = _airborne()
         wt.set_auto_engage("1")
         fc.vels.clear()
         self._clock(wt, fc, mission, 0.5)
         self.assertTrue(fc.vels)
         for vn, ve, _vd, _yaw in fc.vels:
-            self.assertLessEqual(math.hypot(vn, ve), LOOK_ENTRY_MPS)
+            speed = math.hypot(vn, ve)
+            self.assertGreater(speed, 6.0)
+            self.assertLessEqual(speed, MAX_SPEED + 0.01)
 
-        off, fc_off, _mission_off = _airborne()
+        _off, fc_off, _mission_off = _airborne()
         vn, ve, _vd, _yaw = fc_off.vels[-1]
-        self.assertGreater(math.hypot(vn, ve), LOOK_ENTRY_MPS)
+        self.assertGreater(math.hypot(vn, ve), 6.0)
 
-    def test_the_packet_stays_with_the_speed_already_flown(self):
-        # Telemetry frozen at 10 m/s. The integrator wants the hit ceiling.
-        # The packet may lead, and it may not run away to 20.
+    def test_the_packet_is_not_pulled_back_to_the_flown_speed(self):
+        # Telemetry frozen at 10 m/s. The command is the chase integrator.
+        # It keeps asking for more. It does not sit on the measured 10.
         wt, fc, mission = _airborne()
         wt.set_auto_engage("1")
         wt.set_lock_s(0.4)
@@ -140,10 +142,9 @@ class WifiTargetTests(unittest.TestCase):
         self._clock(wt, fc, mission, 2.5, dt=0.02, sight=(0, 0, 640, 480, 20, 20))
         self.assertTrue(fc.vels)
         speeds = [math.hypot(vn, ve) for vn, ve, _vd, _yaw in fc.vels]
-        # Lead of about 1 m/s, never the 35 m/s the integrator is aiming at.
-        self.assertGreater(min(speeds), 8.0)
-        self.assertLess(max(speeds), 13.0)
-        self.assertGreater(speeds[-1], 10.0)
+        self.assertGreater(speeds[-1], speeds[0])
+        self.assertGreater(speeds[-1], 11.0)
+        self.assertLess(max(speeds), 36.0)
 
     def test_follow_uses_velocity_until_it_arrives(self):
         wt, fc, _mission = _airborne()
@@ -340,9 +341,8 @@ class WifiTargetTests(unittest.TestCase):
             wt.set_auto_engage("1")
             wt.set_lock_s(0.4)
             wt.set_hit_mps(20)
-            # The 6 mm frame leaves about 9.6° of nose-down room on the
-            # crosshair, so the centred box is still well short of the
-            # ceiling after 8.5 s. An offset box is slower still.
+            # The camera can only pitch as far as the box has room, so a
+            # centred box takes several seconds to reach the ceiling.
             self._clock(wt, fc, mission, 8.5, sight=(err_x, 0, 640, 480, 20, 20))
             self.assertEqual(wt.state, "ENGAGE")
             vn, ve, _vd, _yaw = fc.vels[-1]
@@ -350,11 +350,9 @@ class WifiTargetTests(unittest.TestCase):
 
         centred, fc_c, fast = run(0)
         off, fc_o, slow = run(300)
-        self.assertGreater(fast, 10.0)
+        self.assertGreater(fast, 15.0)
         self.assertLess(slow, 8.0)
-        # Nose-down room is now the limit, so the centred box is no longer
-        # twice the offset box. It is still clearly faster.
-        self.assertGreater(fast, slow * 1.5)
+        self.assertGreater(fast, slow * 2)
         self.assertEqual(fc_c.params["WPNAV_SPEED"], 2000.0)
         # 30° ANGLE_MAX, not the 35° ask: g*tan(30°) is about 5.66 m/s².
         self.assertAlmostEqual(fc_c.params["WPNAV_ACCEL"], 566.0, delta=1.0)
@@ -372,11 +370,10 @@ class WifiTargetTests(unittest.TestCase):
         self.assertEqual(fc_c.mode_name, "RTL")
         self.assertEqual(fc_c.params["WPNAV_SPEED"], 1500.0)
 
-    def test_a_box_running_out_keeps_the_speed_already_flown(self):
-        # A break must turn the path. Asking for 25 m/s while the aircraft
-        # is at 12 spends the tilt on accelerating, so the packet stays a
-        # small gap ahead of the flown speed and points toward the box.
-        # A box that stays in one place still accelerates.
+    def test_a_box_running_out_keeps_the_commanded_speed(self):
+        # A break turns the path. The command is the integrator, so a 25 m/s
+        # command stays there while the aircraft is still at 12. It is not
+        # pulled back to the flown speed. A box that stays put still accelerates.
         wt, fc, mission = _airborne()
         wt.set_auto_engage("1")
         wt.set_lock_s(0.4)
@@ -398,7 +395,7 @@ class WifiTargetTests(unittest.TestCase):
             wt.cycle(t, mission)
         self.assertTrue(fc.vels)
         for vn, ve, _vd, _yaw in fc.vels[-5:]:
-            self.assertLessEqual(math.hypot(vn, ve), 14.5)
+            self.assertGreater(math.hypot(vn, ve), 20.0)
         self.assertGreater(fc.vels[-1][1], 0.4)
 
         straight, fc_s, mission_s = _airborne()
@@ -474,48 +471,26 @@ class WifiTargetTests(unittest.TestCase):
             rates.append(step / dt)
         return rates
 
-    def test_yaw_stays_inside_the_slew_and_brakes_as_the_box_arrives(self):
+    def test_yaw_uses_the_eighty_degree_clamp(self):
         wt, fc, mission = _airborne()
         wt.set_auto_engage("1")
         wt.set_lock_s(2.0)
         fc.params["ATC_SLEW_YAW"] = 6000.0
-        self._clock(wt, fc, mission, 0.6, dt=0.02, sight=(200, 0, 640, 480, 20, 20))
+        self._clock(wt, fc, mission, 0.3, dt=0.02, sight=(320, 0, 640, 480, 20, 20))
         self.assertEqual(wt.state, "LOOK")
         rates = self._yaw_rates(fc.vels, 0.02)
         self.assertTrue(rates)
-        self.assertLessEqual(max(rates), 60.5)
-        self.assertGreater(max(rates), 30.0)
+        self.assertGreater(max(rates), 65.0)
+        self.assertLessEqual(max(rates), 80.5)
 
-        fc.vels.clear()
-        t = wt.now
-        ex = 200.0
-        for _ in range(20):
-            t += 0.02
-            ex -= 10.0
-            wt.set_target(*wt._target)
-            wt._target_t = t
-            wt.keep_fc(t, fc)
-            wt.set_sight(ex, 0, 640, 480, 20, 20, t=t)
-            wt.cycle(t, mission)
-        closing = self._yaw_rates(fc.vels[-8:], 0.02)
-        self.assertTrue(closing)
-        self.assertLess(max(closing), 25.0)
-
-    def test_yaw_between_frames_does_not_swing_the_lead(self):
+    def test_yaw_between_frames_moves_the_line_of_sight(self):
         wt = WifiTarget()
-        wt.now = 10.0
-        wt._sight_t = 10.0
-        los, rate = wt._los_aim(0.0, math.radians(10.0), 0.02)
-        held, held_rate = wt._los_aim(math.radians(40.0), math.radians(10.0), 0.02)
-        self.assertAlmostEqual(held, los, places=5)
-        self.assertAlmostEqual(held_rate, rate, places=5)
-        # The next frame pairs the new yaw with the pixels of that frame.
-        # The target did not move, so the line of sight did not either.
-        wt._sight_t = 10.05
-        _los2, rate2 = wt._los_aim(math.radians(40.0), math.radians(10.0 - 40.0), 0.05)
-        self.assertLess(abs(rate2), math.radians(15.0))
+        los, _rate = wt._los_aim(0.0, math.radians(10.0), 0.02)
+        moved, _moved_rate = wt._los_aim(math.radians(40.0), math.radians(10.0), 0.02)
+        gap = (moved - los + math.pi) % (2.0 * math.pi) - math.pi
+        self.assertGreater(abs(gap), math.radians(4.0))
 
-    def test_a_right_bank_keeps_a_horizon_target_level(self):
+    def test_sight_angles_do_not_take_the_bank_out(self):
         roll = math.radians(20.0)
         n, e, d = 40.0, 12.0, 0.0
         cr, sr = math.cos(roll), math.sin(roll)
@@ -532,12 +507,11 @@ class WifiTargetTests(unittest.TestCase):
         ny = -math.tan(el) / math.tan(math.radians(V_FOV_DEG) / 2.0)
         sight = (nx * fw / 2.0, ny * fh / 2.0, fw, fh, 20.0, 20.0)
         wt = WifiTarget()
-        _az, el_cam, _bw, _fw = wt._angles(sight, roll)
-        self.assertAlmostEqual(math.degrees(el_cam + tilt), 0.0, delta=0.25)
-        _az2, el_raw, _bw2, _fw2 = wt._angles(sight, 0.0)
-        self.assertGreater(abs(math.degrees(el_raw + tilt)), 2.0)
+        _az, el_cam, _bw, _fw = wt._angles(sight)
+        self.assertAlmostEqual(el_cam, el, delta=math.radians(0.5))
+        self.assertGreater(abs(el_cam + tilt), math.radians(2.0))
 
-    def test_a_stale_picture_lets_the_climb_go(self):
+    def test_a_stale_picture_keeps_the_climb(self):
         wt, fc, mission = _airborne()
         wt.set_auto_engage("1")
         wt.set_lock_s(0.4)
@@ -555,8 +529,8 @@ class WifiTargetTests(unittest.TestCase):
             wt.keep_fc(t, fc)
             wt.cycle(t, mission)
         self.assertEqual(wt.state, "ENGAGE")
-        self.assertGreater(fc.vels[-1][2], vd_live + 1.0)
-        self.assertLess(fc.vels[-1][2], 0.2)
+        self.assertLess(fc.vels[-1][2], -1.0)
+        self.assertAlmostEqual(fc.vels[-1][2], vd_live, delta=0.8)
 
     def test_engage_commands_round_trip(self):
         m = Mission(None)

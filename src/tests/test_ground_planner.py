@@ -611,6 +611,38 @@ class FlightPublishTests(unittest.TestCase):
             import shutil
             shutil.rmtree(root)
 
+    def test_publish_files_the_arm_bin_beside_the_page(self):
+        import flight_reconstruction as fr
+
+        root = tempfile.mkdtemp()
+        try:
+            logs = os.path.join(root, "logs")
+            out = os.path.join(root, "by_day")
+            bins = os.path.join(root, "fc-bin")
+            os.makedirs(logs)
+            os.makedirs(bins)
+            good = "t_s,north_m,east_m,alt_m,mode\n0,0,0,10,GUIDED\n1,1,0,11,ACRO\n"
+            with open(os.path.join(logs, "control_20261222_110247.csv"), "w") as handle:
+                handle.write(good)
+            near = os.path.join(bins, "fc_20261222_110249.BIN")
+            with open(near, "wb") as handle:
+                handle.write(b"\xa3\x95near")
+            other = os.path.join(bins, "fc_20261222_110303.BIN")
+            with open(other, "wb") as handle:
+                handle.write(b"\xa3\x95other")
+            fr.publish_all(logs, out, bins)
+            dest = os.path.join(out, "2026-12-22", "flight_1", "flight_1_2026-12-22.bin")
+            self.assertTrue(os.path.isfile(dest))
+            self.assertFalse(os.path.exists(near))
+            self.assertTrue(os.path.isfile(other))
+            with open(dest, "rb") as handle:
+                self.assertEqual(handle.read(), b"\xa3\x95near")
+            fr.publish_all(logs, out, bins)
+            self.assertTrue(os.path.isfile(dest))
+            self.assertTrue(os.path.isfile(other))
+        finally:
+            shutil.rmtree(root)
+
     def test_a_controller_log_lands_in_its_run_and_a_gap_is_not_kept(self):
         import flight_reconstruction as fr
         from datetime import datetime

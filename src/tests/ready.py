@@ -122,8 +122,8 @@ def check_contract():
     run_text = (ROOT / "src" / "run.py").read_text()
     if 'HARDCODED_CAM_TILT_DEG = "15"' not in run_text:
         problems.append('run.py does not hardcode the camera at 15 degrees')
-    if (H_FOV_DEG, V_FOV_DEG) != (52.8, 31.2):
-        problems.append("lens is %s x %s, the IMX477 6 mm frame is 52.8 x 31.2" % (H_FOV_DEG, V_FOV_DEG))
+    if (H_FOV_DEG, V_FOV_DEG) != (62.2, 48.8):
+        problems.append("lens is %s x %s, the sim plant expects 62.2 x 48.8" % (H_FOV_DEG, V_FOV_DEG))
     if TARGET_WIDTH_M != 0.30:
         problems.append("range assumes a %.2f m target, the sim uses 0.30 m" % TARGET_WIDTH_M)
     if VISUAL_LOST_S != 2.0:
@@ -310,10 +310,10 @@ def check_aircraft():
     if tilt != 15 and tilt != 15.0:
         blockers.append("live camera tilt is %s, the law expects 15°" % tilt)
     hfov, vfov = state.get("cam_hfov"), state.get("cam_vfov")
-    if hfov is not None and abs(hfov - 52.8) > 0.2:
-        blockers.append("live horizontal field is %.1f°, the law uses 52.8" % hfov)
-    if vfov is not None and abs(vfov - 31.2) > 0.2:
-        blockers.append("live vertical field is %.1f°, the law uses 31.2" % vfov)
+    if hfov is not None and abs(hfov - 62.2) > 0.2:
+        blockers.append("live horizontal field is %.1f°, the law uses 62.2" % hfov)
+    if vfov is not None and abs(vfov - 48.8) > 0.2:
+        blockers.append("live vertical field is %.1f°, the law uses 48.8" % vfov)
     if not gps.get("ok") or not mission.get("position_ok"):
         blockers.append("GPS is not ready (fix %s, %s satellites). GUIDED will refuse to arm." % (
             gps.get("fix"), gps.get("sats")))

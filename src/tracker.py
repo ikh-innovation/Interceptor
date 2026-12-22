@@ -360,10 +360,9 @@ class DroneTracker:
 
         self.MISS_TO_PREDICT = 2
         self.follower        = TargetFollower()
+        # FOLLOW=0 is the only off switch. A saved false must not boot it off.
         self.use_follower    = os.environ.get("FOLLOW", "1") != "0"
         _saved = mission_mod.load_detection_defaults()
-        if "follow" in _saved and "FOLLOW" not in os.environ:
-            self.use_follower = _saved["follow"]
         if "sky" in _saved:
             self.use_sky_mask = _saved["sky"]
         self.follower_default = self.use_follower
@@ -399,11 +398,11 @@ class DroneTracker:
         self.cam_default = 30
         start = 30
         if self.camera_config is not None:
-            # Profile 30 is the IMX477 frame, 3840x2160 at 30. A saved 21 or 60
-            # is the old IMX219 size and would not open on this sensor.
-            if _saved.get("cam") == 30:
-                self.cam_default = 30
-            start = self.cam_default
+            if _saved.get("cam") in CAM_MODES:
+                self.cam_default = _saved["cam"]
+            _env_cam = os.environ.get("CAM_MODE", "").strip()
+            start = int(_env_cam) if _env_cam.isdigit() and int(_env_cam) in CAM_MODES \
+                else self.cam_default
         self._cam_req  = None
         self._cam_busy = False
         self.cam_capture = None
@@ -541,9 +540,10 @@ class DroneTracker:
         v = str(value).strip().lower()
         if v not in ("on", "off", "1", "0", "true", "false"):
             return "bad FOLLOWER value"
-        on = v in ("on", "1", "true")
-        if on != self.use_follower:
-            self.use_follower = on
+        if v not in ("on", "1", "true"):
+            return "follower stays on"
+        if not self.use_follower:
+            self.use_follower = True
 
         return ""
 
@@ -552,8 +552,8 @@ class DroneTracker:
             want = int(str(value).strip())
         except ValueError:
             return "bad CAMERA value"
-        if want != 30:
-            return "CAMERA: 30"
+        if want not in CAM_MODES:
+            return "CAMERA: 21, 30 or 60"
         if self.camera_config is None:
             return "this run cannot switch the camera (no camera config)"
         if want == (self._cam_req or self.cam_mode):
@@ -899,8 +899,8 @@ class DroneTracker:
         if not att:
             return 0, 0
         dt = self._frame_dt or 0.1
-        fx = (self.fw / 2.0) / math.tan(getattr(ap, "H_FOV", math.radians(52.8)) / 2.0)
-        fy = (self.fh / 2.0) / math.tan(getattr(ap, "V_FOV", math.radians(31.2)) / 2.0)
+        fx = (self.fw / 2.0) / math.tan(getattr(ap, "H_FOV", math.radians(62.2)) / 2.0)
+        fy = (self.fh / 2.0) / math.tan(getattr(ap, "V_FOV", math.radians(48.8)) / 2.0)
         mx = abs(att.get("yawspeed") or 0.0) * dt * fx * 1.3
         my = abs(att.get("pitchspeed") or 0.0) * dt * fy * 1.3
         return int(mx), int(my)
@@ -1464,14 +1464,8 @@ class DroneTracker:
             raise ValueError("unknown command")
         return ""
 
-    def _guide_sight(self, fused, detected, cx, cy):
-        """Steer on a real box. A Kalman prediction stays on the picture."""
-        if not detected:
-            return
-        self._tell_target(fused, cx, cy)
-
     def _tell_target(self, fused, cx, cy):
-        """Hand a real box to the GUIDED follower.
+        """Hand the box, or the tracker's prediction of it, to the GUIDED follower.
 
         A frame with no box does not clear the last one. While looking, the
         follower keeps that aim for two seconds and then goes back to the
@@ -1980,7 +1974,7 @@ class DroneTracker:
                 if fused:
                     target_off = (fused[0] - cx_f, fused[1] - cy_f)
 
-            self._guide_sight(fused, detected, cx_f, cy_f)
+            self._tell_target(fused, cx_f, cy_f)
 
             actually_sent = self.ap.steering
             self._last_sent = bool(actually_sent)
@@ -2061,10 +2055,10 @@ def env_bool(name: str, default: bool) -> bool:
 @dataclass
 class CameraConfig:
     sensor_id: int = int(os.getenv("CAM_SENSOR_ID", "0"))
-    sensor_mode: int = int(os.getenv("CAM_SENSOR_MODE", "0"))
+    sensor_mode: int = int(os.getenv("CAM_SENSOR_MODE", "3"))
 
-    width: int = int(os.getenv("CAM_WIDTH", "3840"))
-    height: int = int(os.getenv("CAM_HEIGHT", "2160"))
+    width: int = int(os.getenv("CAM_WIDTH", "1280"))
+    height: int = int(os.getenv("CAM_HEIGHT", "960"))
     fps: int = int(os.getenv("CAM_FPS", "30"))
 
     flip_method: int = int(os.getenv("CAM_FLIP_METHOD", "0"))
@@ -2087,13 +2081,12 @@ class CameraConfig:
     sync: bool = env_bool("CAM_SYNC", False)
 
 
-# 30 is the IMX477 mode 0 frame, 3840x2160 at 30, and the only one this
-# Jetson opens. 21 and 60 keep the old IMX219 sizes for the checks.
+# 30 keeps the CameraConfig frame: IMX219 sensor mode 3, 1280x960 at 30.
+# 21 is the full 3280x2464 sensor. 60 is the 1280x720 crop.
 CAM_MODES = {
     21: dict(crop=(1.0, 1.0),
              sensor_mode=0, width=3280, height=2464, fps=21),
-    30: dict(crop=(1.0, 1.0),
-             sensor_mode=0, width=3840, height=2160, fps=30),
+    30: dict(crop=(1.0, 1.0)),
     60: dict(crop=(2560 / 3280, 1440 / 2464),
              sensor_mode=4, width=1280, height=720, fps=60),
 }

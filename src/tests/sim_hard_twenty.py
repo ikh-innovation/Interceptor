@@ -62,7 +62,7 @@ def _switch(name, n, e, alt, switch_s, ve1, ve2, climb):
 
 
 # Nose starts north, at the origin, 40 m up. Each case is inside the
-# 52.8° x 31.2° lens at the moment the box is allowed to appear, or it
+# 62.2° x 48.8° lens at the moment the box is allowed to appear, or it
 # enters while the search is already moving.
 CASES = [
     _still("yaw onto a box 22° right", 55, 22, 40),

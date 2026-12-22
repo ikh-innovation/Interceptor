@@ -16,8 +16,9 @@ still. frames/ keeps the same white tiles on disk.
 
 --publish reads every src/data/control_YYYYMMDD_HHMMSS.csv and writes
 flight_reconstruction/by_day/YYYY-MM-DD/flight_N/flight_N_YYYY-MM-DD.html.
-That same run folder gets the csv copy, and is where the controller's
-.bin log for that flight is kept. flight_1 is the earliest log that
+That same run folder gets the csv copy. The Jetson bin listener's
+fc_YYYYMMDD_HHMMSS.BIN for that arm is moved there as
+flight_N_YYYY-MM-DD.bin. flight_1 is the earliest log that
 day. index.json lists the days with the newest day first. A page that
 already matches its log is left as it is. The csv copy is refreshed
 when the log changes.
@@ -45,7 +46,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "flight_reconstruction"
-_STAMP = re.compile(r"^control_(\d{4})(\d{2})(\d{2})_(\d{6})\.csv$")
+_STAMP = re.compile(r"^control_(\d{4})(\d{2})(\d{2})_(\d{6})(?:_\d+)?\.csv$")
 HTML_VERSION = "8"
 CAM_TILT_DEG = 15.0
 H_FOV_DEG = 62.2
@@ -1451,6 +1452,74 @@ def _log_copy(html_path):
     return Path(html_path).with_suffix(".csv")
 
 
+_BIN_STAMP = re.compile(r"^fc_(\d{4})(\d{2})(\d{2})_(\d{6})(?:_\d+)?\.BIN$", re.IGNORECASE)
+BIN_DIR = Path.home() / "wasp-logs" / "fc-bin"
+
+
+def _control_clock(path):
+    match = _STAMP.match(Path(path).name)
+    if not match:
+        return None
+    from datetime import datetime
+    year, month, day, clock = match.group(1, 2, 3, 4)
+    return datetime(int(year), int(month), int(day),
+                    int(clock[0:2]), int(clock[2:4]), int(clock[4:6]))
+
+
+def file_flight_bin(control_csv, html_path, bin_dir=None, window_s=5.0):
+    """Move the Jetson bin for this arm next to the page.
+
+    The listener names the file from the arm second, and the control log
+    uses that same second. Flights can start 16 s apart, so the match
+    window stays at a few seconds. A bin already beside the page is left.
+    """
+    html_path = Path(html_path)
+    dest = html_path.with_suffix(".bin")
+    try:
+        if dest.is_file() and dest.stat().st_size > 0:
+            return dest
+        if dest.is_file():
+            dest.unlink()
+    except OSError:
+        return None
+    stamp = _control_clock(control_csv)
+    if stamp is None:
+        return None
+    bin_dir = Path(bin_dir) if bin_dir is not None else BIN_DIR
+    if not bin_dir.is_dir():
+        return None
+    best = None
+    best_gap = None
+    seen = set()
+    for pattern in ("fc_*.BIN", "fc_*.bin"):
+        for path in bin_dir.glob(pattern):
+            if path in seen:
+                continue
+            seen.add(path)
+            matched = _BIN_STAMP.match(path.name)
+            if not matched:
+                continue
+            year, month, day, clock = matched.group(1, 2, 3, 4)
+            from datetime import datetime
+            start = datetime(int(year), int(month), int(day),
+                             int(clock[0:2]), int(clock[2:4]), int(clock[4:6]))
+            gap = abs((start - stamp).total_seconds())
+            if gap > window_s:
+                continue
+            if best_gap is None or gap < best_gap:
+                best, best_gap = path, gap
+    if best is None:
+        return None
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(best), str(dest))
+    except OSError as exc:
+        print("bin %s: %s" % (best.name, exc), flush=True)
+        return None
+    print("bin %s -> %s" % (best.name, dest), flush=True)
+    return dest
+
+
 def _place_log(html_path, src):
     """Copy the control log beside its page. Same bytes, same name stem."""
     dest = _log_copy(html_path)
@@ -1527,7 +1596,7 @@ def _drop_day(day_dir):
         pass
 
 
-def publish_all(log_dir=None, out_root=None):
+def publish_all(log_dir=None, out_root=None, bin_dir=None):
     """One HTML per control log, grouped by day. The index lists the newest day first.
 
     flight_1 is the earliest log that day. A log that does not load is
@@ -1572,6 +1641,7 @@ def publish_all(log_dir=None, out_root=None):
             if _html_fresh(dest, path):
                 _place_log(dest, path)
                 _link_flat(dest)
+                file_flight_bin(path, dest, bin_dir=bin_dir)
                 keep.add(name)
                 flights.append({"n": number, "name": name, "time": _flight_time(path)})
                 skipped += 1
@@ -1587,6 +1657,7 @@ def publish_all(log_dir=None, out_root=None):
             _remember_source(dest, path)
             _place_log(dest, path)
             _link_flat(dest)
+            file_flight_bin(path, dest, bin_dir=bin_dir)
             keep.add(name)
             flights.append({"n": number, "name": name, "time": _flight_time(path)})
             built += 1

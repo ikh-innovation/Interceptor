@@ -65,8 +65,8 @@ class WrongFirmware(RuntimeError):
 class ControlLaw:
 
     def __init__(self,
-                 h_fov_deg=52.8,
-                 v_fov_deg=31.2,
+                 h_fov_deg=62.2,
+                 v_fov_deg=48.8,
                  kp_yaw=2.0,
                  kp_pitch=2.0,
                  kd_yaw=0.0,
@@ -280,8 +280,8 @@ class InterceptLaw:
     _NOMINAL_DT = 0.05
 
     def __init__(self,
-                 h_fov_deg=52.8,
-                 v_fov_deg=31.2,
+                 h_fov_deg=62.2,
+                 v_fov_deg=48.8,
                  cam_tilt_deg=0.0,
                  kp_yaw=4.5,
                  roll_pn_gain=45.0,
@@ -3229,13 +3229,21 @@ class AcroCommander:
             self.backend.close()
         self._close_log()
 
+    def _new_log_path(self):
+        """One control CSV per arm, named with the local date and time."""
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        path = Path(self.log_dir) / f"control_{stamp}.csv"
+        n = 1
+        while path.exists():
+            path = Path(self.log_dir) / f"control_{stamp}_{n}.csv"
+            n += 1
+        return path
+
     def _open_log(self):
         if not self.log_dir:
             return
         Path(self.log_dir).mkdir(parents=True, exist_ok=True)
-        stamp = (os.environ.get("WASP_RUN_STAMP")
-                 or datetime.now().strftime("%Y%m%d_%H%M%S"))
-        self.log_path = str(Path(self.log_dir) / f"control_{stamp}.csv")
+        self.log_path = str(self._new_log_path())
         self._log_fh = open(self.log_path, "w", buffering=1)
         cols = ("t_s,mode,armed,steering,written,confirmed,"
                 "ex,ey,az_deg,el_deg,yaw_stick,pitch_stick,"
@@ -3253,6 +3261,7 @@ class AcroCommander:
                      "lat,lon,gps_fix,gps_sats,"
                      "det_age_s,det_conf,bbox_w,bbox_h,cap_age_s,"
                      "cmd_vn,cmd_ve,cmd_vd,psc_vn,psc_ve,psc_vd")
+        cols += ",utc"
         self._log_fh.write(cols + "\n")
 
     def _close_log(self):
@@ -3339,6 +3348,8 @@ class AcroCommander:
                         f",{cmd.get('lean_el_gate', 1.0):.3f}")
             if self.mission_enabled:
                 row += self._mission_csv(now)
+            utc, _time_ref = self._utc()
+            row += "," + utc
             self._log_fh.write(row + "\n")
             self._log_error = None
         except Exception as exc:
@@ -3496,8 +3507,8 @@ def commander_from_env(log_dir=None, verbose=True):
         return _intercept_from_env(log_dir=log_dir, verbose=verbose)
 
     law = ControlLaw(
-        h_fov_deg=_env_f("CAM_HFOV_DEG", 52.8),
-        v_fov_deg=_env_f("CAM_VFOV_DEG", 31.2),
+        h_fov_deg=_env_f("CAM_HFOV_DEG", 62.2),
+        v_fov_deg=_env_f("CAM_VFOV_DEG", 48.8),
         kp_yaw=_env_f("KP_YAW", 2.0),
         kp_pitch=_env_f("KP_PITCH", 2.0),
         kd_yaw=_env_f("KD_YAW", 0.0),
@@ -3540,8 +3551,8 @@ def commander_from_env(log_dir=None, verbose=True):
 
 def _intercept_from_env(log_dir=None, verbose=True):
     law = InterceptLaw(
-        h_fov_deg=_env_f("CAM_HFOV_DEG", 52.8),
-        v_fov_deg=_env_f("CAM_VFOV_DEG", 31.2),
+        h_fov_deg=_env_f("CAM_HFOV_DEG", 62.2),
+        v_fov_deg=_env_f("CAM_VFOV_DEG", 48.8),
         cam_tilt_deg=_env_f("CAM_TILT_DEG", 0.0),
         kp_yaw=_env_f("KP_YAW", 4.5),
         roll_pn_gain=_env_f("ROLL_PN_GAIN", 45.0),

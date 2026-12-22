@@ -79,7 +79,7 @@ def make_tracker(follow=True):
     return t
 
 
-def _check_prediction_does_not_steer():
+def _check_prediction_steers():
     t = make_tracker()
     seen = []
 
@@ -91,14 +91,15 @@ def _check_prediction_does_not_steer():
         target = Target()
 
     t.ap = type("A", (), {"mission": Mission()})()
+    t.last_bbox = None
+    t._tell_target((180, 160), 320, 320)
     t.last_bbox = (10, 10, 20, 12)
-    t._guide_sight((180, 160), False, 320, 320)
-    t._guide_sight((180, 160), True, 320, 320)
-    check("a prediction does not steer, a real box does",
+    t._tell_target((180, 160), 320, 320)
+    check("a prediction steers once a box has been seen",
           len(seen) == 1 and seen[0][0] == 180 - 320)
 
 
-_check_prediction_does_not_steer()
+_check_prediction_steers()
 
 
 class FakeDetector:

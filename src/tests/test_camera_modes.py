@@ -79,8 +79,8 @@ def worst(a, b):
 a = sky_law()
 ref = fly(a, 640, 640)
 b = sky_law(); b.set_crop(CX, CY)
-check("60 fps view: 42.4 x 18.5 deg", abs(math.degrees(b.h_fov) - 42.36) < 0.02
-      and abs(math.degrees(b.v_fov) - 18.53) < 0.02,
+check("60 fps view: 50.4 x 29.7 deg", abs(math.degrees(b.h_fov) - 50.42) < 0.02
+      and abs(math.degrees(b.v_fov) - 29.70) < 0.02,
       f"{math.degrees(b.h_fov):.2f} x {math.degrees(b.v_fov):.2f}")
 d = worst(ref, fly(b, 640 * CX, 640 * CY))
 check(f"every output, every frame, equal on the exact crop (worst {d:.2e})", d < 1e-9)
@@ -99,7 +99,7 @@ check("terminal commit on the same frame",
 
 c = sky_law(); c.set_crop(CX, CY); c.set_crop(1.0, 1.0)
 check("back to 30: the field of view is restored EXACTLY",
-      c.h_fov == math.radians(52.8) and c.v_fov == math.radians(31.2)
+      c.h_fov == math.radians(62.2) and c.v_fov == math.radians(48.8)
       and c._tan_h == c.ref_tan_h and c._tan_v == c.ref_tan_v)
 check("...and every command is bit-for-bit a fresh law's", worst(ref, fly(c, 640, 640)) == 0.0)
 
@@ -108,10 +108,10 @@ for crop, want in (((1.0, 1.0), "free"), ((CX, CY), "eased")):
     g = sky_law(edge_guard=0.55); g.set_crop(*crop)
     fw, fh = 640 * crop[0], 640 * crop[1]
     att = dict(roll=0.0, pitch=0.0, yaw=0.0, yawspeed=0.0, pitchspeed=0.0, rollspeed=0.0)
-    ex, ey, bw, bh = project(g, fw, fh, 0.0, 7.0, 0.0, 0.30, 40.0)
+    ex, ey, bw, bh = project(g, fw, fh, 0.0, 10.0, 0.0, 0.30, 40.0)
     cmd = g.compute(ex, ey, fw, fh, dt=1 / 30.0, bbox_w=bw, bbox_h=bh, att=att, capture_age=0.06)
     gate = cmd["lean_el_gate"]
-    check(f"{'60' if crop[0] < 1 else '30'} fps, target at +7 deg: speed {want} (gate {gate:.2f})",
+    check(f"{'60' if crop[0] < 1 else '30'} fps, target at +10 deg: speed {want} (gate {gate:.2f})",
           gate == 1.0 if want == "free" else gate < 0.9)
 
 
@@ -162,8 +162,8 @@ check("60: sensor mode 4, 1280x720 at 60/1", "sensor-mode=4" in p and "width=128
       and "height=720" in p and "framerate=60/1" in p, p)
 check("60: the working frame is the same crop of 640 x 640 -> 500 x 374", t.display_size == (500, 374)
       and (t.fw, t.fh) == (500, 374), str(t.display_size))
-check("60: the law sees 42.4 x 18.5 deg, the picture is 16:9",
-      abs(math.degrees(t.ap.law.h_fov) - 42.36) < 0.02 and abs(t.cam_aspect - 16 / 9) < 1e-9)
+check("60: the law sees 50.4 x 29.7 deg, the picture is 16:9",
+      abs(math.degrees(t.ap.law.h_fov) - 50.42) < 0.02 and abs(t.cam_aspect - 16 / 9) < 1e-9)
 t._ui_fps = 30.0
 f30 = t._frames(20)
 t._ui_fps = 45.0
@@ -174,10 +174,9 @@ check(f"60: frame counts keep their time (20 at 30 Hz: {f30}, at 45 Hz: {f45}, a
       f30 == 20 and f45 == 30 and f22 == 20)
 t._apply_cam_mode(30)
 p = t.camera_pipeline
-check("back to 30: sensor mode 0, 3840x2160 at 30/1, 640 x 640, the law's full view exactly",
-      "sensor-mode=0" in p and "width=3840" in p and "height=2160" in p
-      and "framerate=30/1" in p and t.display_size == (640, 640)
-      and t.ap.law.h_fov == math.radians(52.8) and t.ap.law.v_fov == math.radians(31.2), p)
+check("back to 30: sensor mode 3, 1280x960 at 30/1, 640 x 640, the law's full view exactly",
+      "sensor-mode=3" in p and "height=960" in p and "framerate=30/1" in p and t.display_size == (640, 640)
+      and t.ap.law.h_fov == math.radians(62.2) and t.ap.law.v_fov == math.radians(48.8), p)
 t._ui_fps = 45.0
 check("30: frame counts are what they always were", t._frames(20) == 20 and t._frames(3) == 3)
 t.last_bbox = (0, 0, 30, 30)
@@ -185,17 +184,15 @@ small30 = t._target_is_small()
 t._apply_cam_mode(60)
 check("a 30 px target is 'small' (zoom) in both modes: the same pixels", small30 and t._target_is_small())
 t._cam_busy, t._cam_req, t._last_sent, t.cam_mode = False, None, False, 30
-check("phone: 30 stays, 21 / 60 / 45 / x are refused",
-      t.set_camera("30") == "" and t._cam_req is None
-      and t.set_camera("60") != "" and t.set_camera("21") != ""
-      and t.set_camera("45") != "" and t.set_camera("x") != ""
-      and t._cam_req is None)
+check("phone: 60 accepted, 45 / 'x' refused", t.set_camera("60") == "" and t._cam_req == 60
+      and t.set_camera("45") != "" and t.set_camera("x") != "")
+check("phone: 21 (full 8 MP) accepted", t.set_camera("21") == "" and t._cam_req == 21)
 t._apply_cam_mode(21)
 p = t.camera_pipeline
 check("21: sensor mode 0, the full 3280x2464 sensor at 21/1, 640 x 640, the law's full view exactly",
       "sensor-mode=0" in p and "width=3280" in p and "height=2464" in p and "framerate=21/1" in p
       and t.display_size == (640, 640) and abs(t.cam_aspect - 4 / 3) < 0.01
-      and t.ap.law.h_fov == math.radians(52.8) and t.ap.law.v_fov == math.radians(31.2), p)
+      and t.ap.law.h_fov == math.radians(62.2) and t.ap.law.v_fov == math.radians(48.8), p)
 t._ui_fps = 21.0
 check("21: frame counts are what they always were", t._frames(20) == 20 and t._frames(3) == 3)
 
