@@ -71,9 +71,16 @@ python3 src/tests/sitl_intercept.py --law seeker
 
 The default suite is the three starts that match the shape of a real
 morning: a still target ahead, a still target off to the side, and an
-8 m/s cross. `--suite sweep` is 15 starts, `--suite thirty` is 30, and
+8 m/s cross. The aircraft climbs to 10 m, looks north, and flies through
+each target. `--suite sweep` is 15 starts, `--suite thirty` is 30, and
 `--suite stills` is five stationary targets, 20 m to 80 m due north.
 `--only` keeps the cases whose name contains the text, split on `|`.
+
+To add a target, add a dict to `CASES`, `SWEEP`, `SWEEP_THIRTY`, or
+`STILL_FIVE` in `src/tests/sitl_intercept.py`. `n` and `e` are metres
+north and east. `vn` and `ve` are the target speed in m/s. Keep the
+start inside about 26° of north so the north look can see it. The
+README on this branch has a copy-paste example.
 
 ```bash
 python3 src/tests/sitl_intercept.py --law nav_2 --suite stills
