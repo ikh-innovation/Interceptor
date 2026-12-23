@@ -1314,34 +1314,12 @@ class DroneTracker:
             try:
                 if self._writer is not None:
                     size = (frame.shape[1], frame.shape[0])
-                    if size != getattr(self, "_rec_size", size):
-                        self._rec_rotate(frame)
+                    want = getattr(self, "_rec_size", size)
+                    if size != want:
+                        frame = cv2.resize(frame, want)
                     self._writer.write(frame)
-                    self._rec_seg_n = getattr(self, "_rec_seg_n", 0) + 1
-                    if self._rec_seg_n >= self._rec_seg_frames():
-                        self._rec_rotate(frame)
             except Exception:
                 pass
-
-    def _rec_seg_frames(self):
-        fps = getattr(self, "_rec_fps", 0.0) or 30.0
-        return max(30, int(float(os.environ.get("REC_SEGMENT_S", "20")) * fps))
-
-    def _rec_rotate(self, frame):
-        base = getattr(self, "_rec_base", None)
-        fourcc = getattr(self, "_rec_fourcc", None)
-        if base is None or fourcc is None:
-            return
-        self._rec_part = getattr(self, "_rec_part", 1) + 1
-        nxt = base.with_name(f"{base.stem}_p{self._rec_part:02d}{base.suffix}")
-        w = cv2.VideoWriter(str(nxt), fourcc, getattr(self, "_rec_fps", 30.0),
-                            (frame.shape[1], frame.shape[0]))
-        if not w.isOpened():
-            return
-        old, self._writer = self._writer, w
-        self._rec_size = (frame.shape[1], frame.shape[0])
-        old.release()
-        self._rec_seg_n = 0
 
     def _rec_submit(self, frame):
         try:
@@ -1387,8 +1365,6 @@ class DroneTracker:
         self._rec_path = out_path.resolve()
         self._rec_base = Path(out_path)
         self._rec_fourcc = fourcc
-        self._rec_part = 1
-        self._rec_seg_n = 0
         self._rec_frames = 0
         self._rec_windows = 1
         self._rec_size = (w, h)
@@ -2024,7 +2000,13 @@ class DroneTracker:
                # and we only feed frames; the open cost is already behind us.
                if self._writer is None:
                    out_dir = out_path.parent
-                   if not self._rec_open(out_dir, fourcc, src_fps, frame_disp):
+                   # Stamp the file with the rate frames actually arrive.
+                   # The camera is 30 fps. The loop is slower, and a 30 fps
+                   # stamp plays the flight in about half the time.
+                   rate = self._ui_fps
+                   if not (5.0 <= rate <= float(src_fps or 30.0)):
+                       rate = float(src_fps or 30.0)
+                   if not self._rec_open(out_dir, fourcc, rate, frame_disp):
                        self._rec_on = rec_on = False
                self._rec_was_armed = armed
                # Frames are written to disk only while ARMED (one file per flight).
