@@ -241,6 +241,10 @@ one line in `_target_cls` in `src/tests/sitl_intercept.py`.
 
 ## Results against the original
 
+The paired benchmark of the same 25 starts is in the
+[README](../README.md), under RESULTS. The tables below are the earlier
+passes, with the distances as flown that day.
+
 The original in this table is the 22 December law, seeker `e7c58f1`.
 Today's `WifiTarget` still aims that way. It also writes the WPNAV
 ceilings during the flight, which those runs did not. The 40° law

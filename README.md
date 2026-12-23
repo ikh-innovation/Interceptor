@@ -53,6 +53,47 @@ python3 src/tests/sitl_intercept.py --law nav_2 --suite sweep --only "still|4 m/
 
 Gazebo is a different aircraft. It is not how these runs are played.
 
+## RESULTS
+
+Same 25 starts. A hit is a closest approach of 0.5 m or less. The aircraft flies through the target. The distance is the closest point on the path.
+
+`nav_2` is the set already flown. The original column is `--law seeker` flown on this branch, on those same starts. The `nav_2` passes used the 52.8° by 31.2° lens. This original run uses the lens in `wifi_target.py`, 62.2° by 48.8°, and the WPNAV writes in today's `WifiTarget`.
+
+Stills, all hits:
+
+| Start | Original | nav_2 |
+| --- | ---: | ---: |
+| Still, 20 m north | 0.14 m hit | 0.17 m hit |
+| Still, 35 m north | 0.21 m hit | 0.16 m hit |
+| Still, 50 m north | 0.05 m hit | 0.16 m hit |
+| Still, 70 m north | 0.19 m hit | 0.41 m hit |
+| Still, 80 m north | 0.12 m hit | 0.12 m hit |
+
+Crossings. `nav_2` hit 11 of 20. The original hit 0 of 20.
+
+| Start | Original | nav_2 |
+| --- | ---: | ---: |
+| 4 m/s east from 40 m | 5.24 m miss | 0.78 m miss |
+| 8 m/s east from 40 m | 9.66 m miss | 0.48 m hit |
+| 8 m/s east from 60 m | 0.84 m miss | 0.08 m hit |
+| 8 m/s west from 40 m | 4.38 m miss | 0.34 m hit |
+| 4 m/s east from 15 m | 2.16 m miss | 0.68 m miss |
+| 4 m/s east from 25 m | 2.80 m miss | 0.08 m hit |
+| 4 m/s west from 40 m | 5.33 m miss | 0.10 m hit |
+| 6 m/s east from 40 m | 9.58 m miss | 0.17 m hit |
+| 3 m/s east from 40 m | 4.12 m miss | 0.53 m miss |
+| 5 m/s east from 40 m | 7.32 m miss | 0.03 m hit |
+| 5 m/s west from 40 m | 6.56 m miss | 2.90 m miss |
+| 7 m/s east from 40 m | 11.77 m miss | 0.14 m hit |
+| 7 m/s west from 40 m | 10.28 m miss | 2.30 m miss |
+| 6 m/s west from 40 m | 9.43 m miss | 0.05 m hit |
+| 6 m/s east from 60 m | 2.79 m miss | 1.15 m miss |
+| 4 m/s west from 25 m | 3.52 m miss | 1.19 m miss |
+| 4 m/s east from 30 m | 4.75 m miss | 0.40 m hit |
+| 8 m/s west from 25 m | 2.13 m miss | 0.79 m miss |
+| 8 m/s east from 50 m | 1.80 m miss | 0.12 m hit |
+| 10 m/s east from 40 m | 3.33 m miss | 7.20 m miss |
+
 ## Add a target
 
 Targets live in `src/tests/sitl_intercept.py`. `CASES` is the default three. `SWEEP`, `SWEEP_THIRTY`, and `STILL_FIVE` are the other sets. Add a dict to the set you want to fly.

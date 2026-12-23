@@ -1361,6 +1361,7 @@ class _NavCommand(WifiTarget):
         super().__init__(log=log)
         self._los_prev = None
         self._los_rate_f = None
+        self._los_stamp = None
         self._lead_off_t = 0.0
         self._lead_sign = 0
         self._lead_sign_t = 0.0
@@ -1369,6 +1370,7 @@ class _NavCommand(WifiTarget):
         super()._leave_visual()
         self._los_prev = None
         self._los_rate_f = None
+        self._los_stamp = None
         self._lead_off_t = 0.0
         self._lead_sign = 0
         self._lead_sign_t = 0.0
