@@ -20,8 +20,11 @@ Safety:
 """
 from __future__ import annotations
 
+import json
 import math
+import os
 import threading
+from pathlib import Path
 from time import perf_counter
 
 EARTH_R = 6_371_000.0
@@ -58,6 +61,25 @@ LEAD_S        = 3.5      # aim the velocity where the line of sight will be
 VERT_ACCEL    = 4.0      # m/s² of the command and of WPNAV_ACCEL_Z
 CMD_JERK      = 2.0      # m/s³ on the crosshair, and the WPNAV_JERK we write
 CMD_JERK_OFF  = 1.4      # m/s³ while the box is off the crosshair
+# Rest ceilings on this board. A chase writes 3500 / 566 / 2 (and 1000 / 400
+# on the vertical axes). Those are not a new rest value. The look brake
+# writes WPNAV_ACCEL 100, which is not a rest value either.
+WPNAV_REST = {
+    "WPNAV_SPEED": 2000.0,
+    "WPNAV_SPEED_UP": 250.0,
+    "WPNAV_SPEED_DN": 250.0,
+    "WPNAV_ACCEL": 500.0,
+    "WPNAV_ACCEL_Z": 200.0,
+    "WPNAV_JERK": 1.0,
+}
+WPNAV_PUSH_S = 0.5
+_GUIDE_NUM_KEYS = (
+    "g_az_deg", "g_el_deg", "g_world_el_deg", "g_los_deg", "g_los_dps",
+    "g_lead_deg", "g_want_mps", "g_a_ask", "g_a_fwd", "g_a_lat",
+    "g_a_up", "g_a_down", "g_pitch_deg", "g_jerk",
+    "g_des_vn", "g_des_ve", "g_vn", "g_ve", "g_vd",
+    "g_vd_fb", "g_vd_los", "g_vd_d", "g_yaw_deg",
+)
 # The chase no longer estimates range from the box. The desk plant still
 # draws a 0.30 m target, so this width stays.
 TARGET_WIDTH_M = 0.30
@@ -65,6 +87,31 @@ PRE_ARM_TIMEOUT = 8.0
 ARM_TIMEOUT     = 5.0
 TAKEOFF_TIMEOUT = 30.0
 MODE_TIMEOUT    = 4.0
+
+
+def _baseline_path():
+    raw = os.environ.get("WASP_WPNAV_BASELINE", "").strip()
+    if raw:
+        return Path(raw)
+    return Path.home() / ".config" / "wasp" / "wpnav_baseline.json"
+
+
+def _wpnav_leftover(name, value):
+    """True when this number is one we wrote for a look or a chase.
+
+    A test preset of 1500 cm/s is a real rest value. 3500 is the 35 m/s chase.
+    """
+    if name == "WPNAV_JERK":
+        return value >= 1.5
+    if name == "WPNAV_ACCEL_Z":
+        return value >= 300.0
+    if name in ("WPNAV_SPEED_UP", "WPNAV_SPEED_DN"):
+        return value >= 800.0
+    if name == "WPNAV_SPEED":
+        return value >= 2500.0
+    if name == "WPNAV_ACCEL":
+        return value <= 150.0 or value >= 540.0
+    return False
 
 
 def _clamp(v, lo, hi):
@@ -135,7 +182,15 @@ class WifiTarget:
         self._los_rate_f = None
         self._vn = self._ve = self._vd = 0.0
         self._speed_cmd = 0.0
-        self._params_saved = None    # FC values to restore after an engage
+        # Rest WPNAV values. A chase echo must not become the next baseline.
+        self._wpnav_base = {}
+        self._wpnav_held = {}
+        self._wpnav_holding = False
+        self._wpnav_push_t = 0.0
+        self._wpnav_ask_t = 0.0
+        self._wpnav_logged = False
+        self._wpnav_disk = None
+        self._guide = {}
 
     # ---- called from the HTTP thread -----------------------------------------
 
@@ -299,6 +354,8 @@ class WifiTarget:
             self.active = False
             self.state = "DONE" if self.state in ("RTL", "LAND", "DONE") else "IDLE"
 
+        self._touch_guide_settings()
+        self._maintain_wpnav()
         return self.state
 
     def _do_end(self, mode):
@@ -309,6 +366,7 @@ class WifiTarget:
             self.b.request_mode(mode)
             self.state = "LAND" if mode == "LAND" else "RTL"
             self.active = True
+            self._mark_guide(self.state, "land on the spot" if mode == "LAND" else "return home")
         else:
             self.state = "IDLE"
             self.active = False
@@ -330,6 +388,39 @@ class WifiTarget:
             lock_s_now=(None if self._lock_since is None
                         else round(max(0.0, self.now - self._lock_since), 1)),
             error=self.error or None)
+
+    def guide_snapshot(self):
+        """State, why, and the command steps, for the control CSV."""
+        with self._lock:
+            return dict(self._guide)
+
+    def _mark_guide(self, state, why, **fields):
+        with self._lock:
+            for key in _GUIDE_NUM_KEYS:
+                self._guide.pop(key, None)
+            self._guide["guide_state"] = state
+            self._guide["guide_why"] = why
+            for key, value in fields.items():
+                if value is None:
+                    continue
+                self._guide[key] = value
+
+    def _touch_guide_settings(self):
+        with self._lock:
+            self._guide["set_hit_mps"] = self._hit_mps
+            self._guide["set_lock_s"] = self._lock_s
+            self._guide["set_auto"] = 1 if self._auto else 0
+            self._guide["set_auto_rtl"] = 1 if self._auto_rtl else 0
+            tgt = self._target
+            if tgt is None:
+                for key in ("tgt_lat", "tgt_lon", "tgt_alt", "tgt_age_s"):
+                    self._guide.pop(key, None)
+            else:
+                self._guide["tgt_lat"] = tgt[0]
+                self._guide["tgt_lon"] = tgt[1]
+                self._guide["tgt_alt"] = tgt[2]
+                self._guide["tgt_age_s"] = (
+                    (self.now - self._target_t) if self._target_t else None)
 
     # ---- the GUIDED flight generator -----------------------------------------
 
@@ -393,6 +484,7 @@ class WifiTarget:
                 self.log("[TARGET] geofence — RTL")
                 b.request_mode("RTL")
                 self.state = "RTL"
+                self._mark_guide("RTL", "geofence")
                 yield
                 continue
             h = self._rel_alt()
@@ -401,6 +493,7 @@ class WifiTarget:
             if self.now - sent >= 3.0:
                 sent = self.now
                 b.guided_takeoff(TAKEOFF_ALT)
+                self._mark_guide("CLIMB", "takeoff")
             if self.now - t0 > TAKEOFF_TIMEOUT:
                 raise _TargetFail("did not reach takeoff altitude")
             yield
@@ -427,11 +520,15 @@ class WifiTarget:
 
             if mode in ("RTL", "LAND", "SMART_RTL", "AUTO_RTL"):
                 # FC is going home — just watch for disarm. The last chase
-                # velocity is no longer the task.
+                # velocity is no longer the task. Release the chase ceilings
+                # too: a failsafe can enter RTL without passing the sites below.
                 clear = getattr(b, "clear_guided_command", None)
                 if clear:
                     clear()
+                if self._wpnav_holding or self.state in ("LOOK", "ENGAGE"):
+                    self._leave_visual()
                 self.state = "RTL"
+                self._mark_guide("RTL", "fc already returning")
                 yield
                 continue
 
@@ -440,6 +537,7 @@ class WifiTarget:
                 self._leave_visual()
                 b.request_mode("RTL")
                 self.state = "RTL"
+                self._mark_guide("RTL", "geofence")
                 yield
                 continue
 
@@ -449,6 +547,7 @@ class WifiTarget:
                 self._leave_visual()
                 b.request_mode("RTL")
                 self.state = "RTL"
+                self._mark_guide("RTL", "altitude limit")
                 yield
                 continue
 
@@ -462,6 +561,7 @@ class WifiTarget:
                 self._leave_visual()
                 b.request_mode("RTL")
                 self.state = "RTL"
+                self._mark_guide("RTL", "target position lost")
                 yield
                 continue
 
@@ -477,6 +577,7 @@ class WifiTarget:
                 self._leave_visual()
                 b.request_mode("RTL")
                 self.state = "RTL"
+                self._mark_guide("RTL", "engage lost")
                 yield
                 continue
             if self.state == "ENGAGE":
@@ -497,6 +598,7 @@ class WifiTarget:
                 h = self._rel_alt()
                 if pos and h is not None:
                     b.guided_goto(pos[0], pos[1], h)
+                self._mark_guide("HOVER", "target position stale, hold here")
                 yield
                 continue
 
@@ -521,19 +623,24 @@ class WifiTarget:
                     sent = self.now
                     b.guided_goto(tgt[0], tgt[1], tgt_alt, yaw_deg=yaw)
                 self.state = "FOLLOWING"
+                self._mark_guide("HOLD", "inside the approach box, hold the point",
+                                 g_yaw_deg=yaw)
             else:
                 # Approach: velocity toward the target. The nose does not
                 # swing onto the path when a look heading is set.
+                speed = min(MAX_SPEED, max(1.0, d * 0.5))  # slow down near the target
+                brg = math.radians(_bearing(pos, (tgt[0], tgt[1])))
+                vn = speed * math.cos(brg)
+                ve = speed * math.sin(brg)
+                dh = tgt_alt - h
+                vd = -min(CLIMB_SPEED, max(-CLIMB_SPEED, dh * 0.5))
                 if self.now - sent >= 0.2:  # 5 Hz
                     sent = self.now
-                    speed = min(MAX_SPEED, max(1.0, d * 0.5))  # slow down near the target
-                    brg = math.radians(_bearing(pos, (tgt[0], tgt[1])))
-                    vn = speed * math.cos(brg)
-                    ve = speed * math.sin(brg)
-                    dh = tgt_alt - h
-                    vd = -min(CLIMB_SPEED, max(-CLIMB_SPEED, dh * 0.5))
                     b.guided_velocity(vn, ve, vd, yaw_deg=yaw)
                 self.state = "FOLLOWING"
+                self._mark_guide("SEARCH", "fly toward the target",
+                                 g_want_mps=speed, g_vn=vn, g_ve=ve, g_vd=vd,
+                                 g_yaw_deg=yaw)
 
             yield
 
@@ -682,6 +789,8 @@ class WifiTarget:
         if self.now - getattr(self, "_look_sent", -1e9) >= 0.1:
             self._look_sent = self.now
             b.guided_goto(pos[0], pos[1], h, yaw_deg=yaw)
+        self._mark_guide("LOOK", "hold position and yaw onto the box",
+                         g_az_deg=math.degrees(az), g_yaw_deg=yaw)
 
     def _own_vel(self):
         tel = {}
@@ -795,6 +904,9 @@ class WifiTarget:
             if yaw_deg is None:
                 yaw_deg = math.degrees(self._att()["yaw"])
             b.guided_velocity(self._vn, self._ve, self._vd, yaw_deg=yaw_deg)
+            self._mark_guide(
+                "COAST", "sight stale, last velocity resent",
+                g_vn=self._vn, g_ve=self._ve, g_vd=self._vd, g_yaw_deg=yaw_deg)
             return
         az, el_cam, _bw, _fw = self._angles(sight)
         att = self._att()
@@ -892,8 +1004,38 @@ class WifiTarget:
         self._vd += _clamp(vd_d - self._vd, -VERT_ACCEL * dt, VERT_ACCEL * dt)
         self._vd = _clamp(self._vd, -vd_cap, vd_cap)
         self._speed_cmd = math.hypot(self._vn, self._ve)
-        b.guided_velocity(self._vn, self._ve, self._vd,
-                          yaw_deg=self._yaw_toward(yaw, az, dt))
+        yaw_cmd = self._yaw_toward(yaw, az, dt)
+        b.guided_velocity(self._vn, self._ve, self._vd, yaw_deg=yaw_cmd)
+        # The wanted velocity is des_n/des_e. The packet is what remains after
+        # the lens pitch, the bank, and the jerk slew. There is no airframe
+        # match step in this law.
+        self._mark_guide(
+            "CHASE" if chase else "LOOK",
+            "velocity ahead of the line of sight" if chase else "centering before the chase",
+            g_az_deg=math.degrees(az),
+            g_el_deg=math.degrees(el_cam),
+            g_world_el_deg=math.degrees(world_el),
+            g_los_deg=math.degrees(los),
+            g_los_dps=math.degrees(los_rate),
+            g_lead_deg=math.degrees(_wrap_pi(path - los)),
+            g_want_mps=s,
+            g_a_ask=a_fwd,
+            g_a_fwd=self._a_cmd,
+            g_a_lat=a_lat,
+            g_a_up=a_up,
+            g_a_down=a_down,
+            g_pitch_deg=math.degrees(pitch_cap),
+            g_jerk=jerk,
+            g_des_vn=des_n,
+            g_des_ve=des_e,
+            g_vn=self._vn,
+            g_ve=self._ve,
+            g_vd=self._vd,
+            g_vd_fb=vd_fb,
+            g_vd_los=vd_los,
+            g_vd_d=vd_d,
+            g_yaw_deg=yaw_cmd,
+        )
 
     def _lean_deg(self):
         """Bank the board will actually fly. ANGLE_MAX is centidegrees."""
@@ -928,7 +1070,15 @@ class WifiTarget:
     def _ease_stop(self):
         """Brake gently while looking, so the nose-up pitch keeps the box in frame."""
         current = getattr(self.b, "params", None) or {}
-        if current.get("WPNAV_ACCEL") == 100.0:
+        try:
+            accel = float(current.get("WPNAV_ACCEL"))
+        except (TypeError, ValueError):
+            accel = None
+        if accel == 100.0:
+            return
+        # The echo has not arrived yet. Another PARAM_SET every cycle floods the link.
+        if (self._wpnav_holding and self._wpnav_held.get("WPNAV_ACCEL") == 100.0
+                and self.now - self._wpnav_push_t < WPNAV_PUSH_S):
             return
         self._hold_params({"WPNAV_ACCEL": 100.0})
 
@@ -944,42 +1094,184 @@ class WifiTarget:
         if tel.get("vd") is not None:
             self._vd = float(tel["vd"])
 
+    def _load_disk(self):
+        if self._wpnav_disk is not None:
+            return
+        self._wpnav_disk = {}
+        try:
+            raw = json.loads(_baseline_path().read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(raw, dict):
+            return
+        for name in WPNAV_REST:
+            if name not in raw:
+                continue
+            try:
+                num = float(raw[name])
+            except (TypeError, ValueError):
+                continue
+            if _wpnav_leftover(name, num):
+                continue
+            self._wpnav_disk[name] = num
+            self._wpnav_base.setdefault(name, num)
+
+    def _remember_base(self, name, value):
+        """Keep a rest value. A chase leftover is never stored as one."""
+        if name not in WPNAV_REST:
+            return
+        value = float(value)
+        if _wpnav_leftover(name, value):
+            return
+        if self._wpnav_base.get(name) == value:
+            return
+        self._wpnav_base[name] = value
+        path = _baseline_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(path.suffix + ".tmp")
+            tmp.write_text(json.dumps(self._wpnav_base, sort_keys=True))
+            os.replace(tmp, path)
+        except OSError:
+            return
+        self._wpnav_disk = dict(self._wpnav_base)
+
+    def _learn_one(self, name, current):
+        """The rest value for one name, captured before we overwrite it."""
+        self._load_disk()
+        if name in self._wpnav_base:
+            return
+        raw = current.get(name) if isinstance(current, dict) else None
+        try:
+            num = None if raw is None else float(raw)
+        except (TypeError, ValueError):
+            num = None
+        if num is not None and not _wpnav_leftover(name, num):
+            self._remember_base(name, num)
+            return
+        if num is not None and _wpnav_leftover(name, num):
+            self._remember_base(name, WPNAV_REST[name])
+
+    def _rest_wanted(self, current):
+        """Rest values the board is not echoing. Learns a clean value in passing."""
+        self._load_disk()
+        wanted = {}
+        for name in WPNAV_REST:
+            raw = current.get(name)
+            if raw is None:
+                continue
+            try:
+                num = float(raw)
+            except (TypeError, ValueError):
+                continue
+            base = self._wpnav_base.get(name)
+            if base is None:
+                if _wpnav_leftover(name, num):
+                    base = WPNAV_REST[name]
+                    self._remember_base(name, base)
+                else:
+                    self._remember_base(name, num)
+                    continue
+            if abs(num - float(base)) > 0.51:
+                wanted[name] = float(base)
+        return wanted
+
+    def _push_wpnav(self, force=False, baseline=False):
+        """Send rest values, or the look/chase values while those are in force.
+
+        set_param returning only means the datagram went out. The PARAM_VALUE
+        echo is what the board is actually using. A late chase echo used to be
+        saved as the next flight's baseline, so this keeps sending until the
+        echo matches. Look and engage keep the board until they release it.
+        """
+        b = self.b
+        if b is None or not hasattr(b, "set_param"):
+            return
+        current = getattr(b, "params", None)
+        if not isinstance(current, dict):
+            return
+        if baseline or not (self._wpnav_holding or self.state in ("LOOK", "ENGAGE")):
+            wanted = self._rest_wanted(current)
+        else:
+            wanted = dict(self._wpnav_held)
+        if not wanted:
+            return
+        mismatched = []
+        for name, value in wanted.items():
+            raw = current.get(name)
+            try:
+                num = None if raw is None else float(raw)
+            except (TypeError, ValueError):
+                num = None
+            if num is None or abs(num - float(value)) > 0.51:
+                mismatched.append((name, float(value)))
+        if not mismatched:
+            return
+        if not force and self._wpnav_push_t and (self.now - self._wpnav_push_t) < WPNAV_PUSH_S:
+            return
+        sending_rest = baseline or not (
+            self._wpnav_holding or self.state in ("LOOK", "ENGAGE"))
+        if sending_rest and not self._wpnav_logged:
+            self._wpnav_logged = True
+            self.log("[TARGET] WPNAV back to " + " ".join(
+                "%s %g" % (name, value) for name, value in mismatched))
+        for name, value in mismatched:
+            try:
+                b.set_param(name, value)
+            except Exception:
+                return
+        self._wpnav_push_t = self.now
+
+    def _ask_wpnav(self):
+        """The cache only holds parameters something asked for.
+
+        A chase ceiling left on the board is invisible until the echo of a
+        read arrives. Ask until all six are in the cache, then the restore
+        below can see them.
+        """
+        b = self.b
+        ask = getattr(b, "request_params", None)
+        if b is None or not callable(ask):
+            return
+        current = getattr(b, "params", None) or {}
+        missing = [name for name in WPNAV_REST if name not in current]
+        if not missing:
+            return
+        if self._wpnav_ask_t and (self.now - self._wpnav_ask_t) < 1.0:
+            return
+        self._wpnav_ask_t = self.now
+        try:
+            ask(missing)
+        except Exception:
+            return
+
+    def _maintain_wpnav(self):
+        self._ask_wpnav()
+        self._push_wpnav(force=False)
+
     def _hold_params(self, updates):
-        """Write FC values for this look or engage, and remember the originals."""
+        """Write FC values for this look or engage, and remember the rest values."""
         b = self.b
         if b is None:
             return
         current = getattr(b, "params", None) or {}
-        if self._params_saved is None:
-            self._params_saved = {}
         for name, value in updates.items():
-            if name not in self._params_saved:
-                old = current.get(name) if isinstance(current, dict) else None
-                try:
-                    self._params_saved[name] = None if old is None else float(old)
-                except (TypeError, ValueError):
-                    self._params_saved[name] = None
-            if hasattr(b, "set_param") and b.set_param(name, value):
-                if isinstance(current, dict):
-                    current[name] = value
+            self._learn_one(name, current)
+            self._wpnav_held[name] = float(value)
+        self._wpnav_holding = True
+        self._push_wpnav(force=True)
 
     def _enter_engage(self):
         # Do not copy the measured speed back into the command here. The lock
         # already started the setpoint, and a copy would drop PSC.DV onto PSC.V.
+        self._wpnav_logged = False
         self._hold_params(self._engage_param_values())
         self.log("[TARGET] ENGAGE — speed ceiling %.0f m/s" % self._hit_mps)
 
     def _restore_params(self):
-        saved, self._params_saved = self._params_saved, None
-        b = self.b
-        if not saved or b is None or not hasattr(b, "set_param"):
-            return
-        current = getattr(b, "params", None)
-        for name, old in saved.items():
-            if old is None:
-                continue
-            if b.set_param(name, old) and isinstance(current, dict):
-                current[name] = old
+        self._wpnav_holding = False
+        self._wpnav_held = {}
+        self._push_wpnav(force=True, baseline=True)
 
     def _leave_visual(self):
         self._restore_params()
@@ -1016,6 +1308,7 @@ class WifiTarget:
         self._leave_visual()
         self.state = "DONE"
         self.active = False
+        self._mark_guide("PILOT", "pilot took over")
         return True
 
     def _rel_alt(self):

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 
+import hashlib
+import json
 import math
 import os
 import struct
@@ -26,6 +28,46 @@ def _metres(a, b):
 
 def _clamp(v, lo, hi):
     return lo if v < lo else (hi if v > hi else v)
+
+
+# Chase columns. Names are the step that produced the packet. There is no
+# airframe-match step in the flying law, so there is no before/after pair for it.
+# g_des_* is the velocity the aim asked for. g_vn/g_ve/g_vd is what the limits left.
+_GUIDE_FIELDS = (
+    ("guide_state", None),
+    ("guide_why", None),
+    ("g_az_deg", "%.2f"),
+    ("g_el_deg", "%.2f"),
+    ("g_world_el_deg", "%.2f"),
+    ("g_los_deg", "%.2f"),
+    ("g_los_dps", "%.2f"),
+    ("g_lead_deg", "%.2f"),
+    ("g_want_mps", "%.2f"),
+    ("g_a_ask", "%.2f"),
+    ("g_a_fwd", "%.2f"),
+    ("g_a_lat", "%.2f"),
+    ("g_a_up", "%.2f"),
+    ("g_a_down", "%.2f"),
+    ("g_pitch_deg", "%.2f"),
+    ("g_jerk", "%.2f"),
+    ("g_des_vn", "%.3f"),
+    ("g_des_ve", "%.3f"),
+    ("g_vn", "%.3f"),
+    ("g_ve", "%.3f"),
+    ("g_vd", "%.3f"),
+    ("g_vd_fb", "%.3f"),
+    ("g_vd_los", "%.3f"),
+    ("g_vd_d", "%.3f"),
+    ("g_yaw_deg", "%.2f"),
+    ("set_hit_mps", "%.1f"),
+    ("set_lock_s", "%.2f"),
+    ("set_auto", "%d"),
+    ("set_auto_rtl", "%d"),
+    ("tgt_lat", "%.7f"),
+    ("tgt_lon", "%.7f"),
+    ("tgt_alt", "%.1f"),
+    ("tgt_age_s", "%.2f"),
+)
 
 
 def _deadband(n, db):
@@ -1824,6 +1866,20 @@ class ArduPilotAcro(FcBackend):
             return None
         return r[2], r[3], r[4]
 
+    def ned_velocity_last(self):
+        """Last velocity and its age in seconds, even when older than the control gate.
+
+        The guidance path keeps the 0.6 s cutoff. The control CSV uses this so a
+        1.7 s gap stays visible instead of turning into an empty cell.
+        """
+        with self._lock:
+            r = self._gpos_rel
+        if r is None:
+            return None
+        if not all(math.isfinite(v) for v in r[2:5]):
+            return None
+        return r[2], r[3], r[4], perf_counter() - r[0]
+
     def body_accel(self, max_age=.3):
         with self._lock:
             v = self._imu
@@ -3260,9 +3316,11 @@ class AcroCommander:
                      "height_m,climb_mps,vibe_x,vibe_y,vibe_z,clip,"
                      "lat,lon,gps_fix,gps_sats,"
                      "det_age_s,det_conf,bbox_w,bbox_h,cap_age_s,"
-                     "cmd_vn,cmd_ve,cmd_vd,psc_vn,psc_ve,psc_vd")
+                     "cmd_vn,cmd_ve,cmd_vd,psc_vn,psc_ve,psc_vd,vel_age_s,"
+                     + ",".join(name for name, _fmt in _GUIDE_FIELDS))
         cols += ",utc"
         self._log_fh.write(cols + "\n")
+        self._write_flight_meta()
 
     def _close_log(self):
         if self._log_fh is None:
@@ -3415,10 +3473,34 @@ class AcroCommander:
                 + f",{'' if det_t is None else '%.3f' % (now - det_t)}"
                 + f",{f(conf, '%.3f')},{f(bw, '%d')},{f(bh, '%d')}"
                 + f",{f(age, '%.4f')}"
-                + self._velocity_csv())
+                + self._velocity_csv()
+                + self._guide_csv())
+
+    def _guide_csv(self):
+        tgt = getattr(self.mission, "target", None) if self.mission is not None else None
+        snap = {}
+        if tgt is not None and hasattr(tgt, "guide_snapshot"):
+            try:
+                snap = tgt.guide_snapshot() or {}
+            except Exception:
+                snap = {}
+        cells = []
+        for name, fmt in _GUIDE_FIELDS:
+            value = snap.get(name) if isinstance(snap, dict) else None
+            if value is None or value == "":
+                cells.append("")
+                continue
+            if fmt is None:
+                cells.append(str(value))
+                continue
+            try:
+                cells.append(fmt % value)
+            except (TypeError, ValueError):
+                cells.append("")
+        return "," + ",".join(cells)
 
     def _velocity_csv(self):
-        """Command the Jetson sent, then the EKF velocity the controller is flying."""
+        """Command the Jetson sent, then the EKF velocity and how old that sample is."""
         b = self.backend
 
         def triple(values):
@@ -3427,8 +3509,108 @@ class AcroCommander:
             return ",%.3f,%.3f,%.3f" % tuple(values)
 
         cmd = b.guided_command() if hasattr(b, "guided_command") else None
-        flown = b.ned_velocity() if hasattr(b, "ned_velocity") else None
-        return triple(cmd) + triple(flown)
+        flown = None
+        age = None
+        if hasattr(b, "ned_velocity_last"):
+            sample = b.ned_velocity_last()
+            if sample is not None:
+                flown = sample[:3]
+                age = sample[3]
+        elif hasattr(b, "ned_velocity"):
+            flown = b.ned_velocity()
+        age_cell = "" if age is None else "%.3f" % age
+        return triple(cmd) + triple(flown) + "," + age_cell
+
+    def _write_flight_meta(self):
+        """Once, when the armed log opens: what code and which settings flew."""
+        try:
+            self._write_flight_meta_inner()
+        except Exception:
+            return
+
+    def _write_flight_meta_inner(self):
+        path = Path(self.log_path).with_suffix(".meta.json")
+        root = Path(__file__).resolve().parents[1]
+
+        def git(*args):
+            try:
+                out = subprocess.run(
+                    ("git",) + args, cwd=str(root),
+                    capture_output=True, text=True, timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                return ""
+            if out.returncode != 0:
+                return ""
+            return out.stdout.strip()
+
+        def sha(rel):
+            file_path = root / rel
+            try:
+                digest = hashlib.sha256()
+                with open(file_path, "rb") as handle:
+                    for chunk in iter(lambda: handle.read(1 << 16), b""):
+                        digest.update(chunk)
+            except OSError:
+                return ""
+            return digest.hexdigest()
+
+        constants = {}
+        settings = {}
+        try:
+            import wifi_target as chase
+            for name in (
+                "TAKEOFF_ALT", "APPROACH_TOL", "ALT_LIMIT", "FENCE_MARGIN_M",
+                "MAX_SPEED", "CLIMB_SPEED", "TARGET_STALE_S", "TARGET_LOST_S",
+                "CAM_TILT_DEG", "H_FOV_DEG", "V_FOV_DEG", "VISUAL_LOST_S",
+                "ENGAGE_LOST_S", "LOCK_S_DEFAULT", "HIT_MPS_DEFAULT",
+                "HIT_MPS_MIN", "HIT_MPS_MAX", "BANK_MAX_DEG", "ANGLE_MAX_DEG",
+                "LEAD_S", "VERT_ACCEL", "CMD_JERK", "CMD_JERK_OFF",
+            ):
+                constants[name] = getattr(chase, name)
+        except Exception:
+            chase = None
+        tgt = getattr(self.mission, "target", None) if self.mission is not None else None
+        if tgt is not None and hasattr(tgt, "snapshot"):
+            try:
+                snap = tgt.snapshot()
+            except Exception:
+                snap = {}
+            for key in ("hit_mps", "lock_s", "auto_engage", "auto_rtl", "state"):
+                if key in snap:
+                    settings[key] = snap[key]
+        params = {}
+        raw = getattr(self.backend, "params", None) or {}
+        if isinstance(raw, dict):
+            for name, value in raw.items():
+                try:
+                    params[str(name)] = float(value)
+                except (TypeError, ValueError):
+                    continue
+        with self._lock:
+            ctx = dict(self.log_context)
+        video = ctx.get("video_path") or ""
+        tracker_log = ctx.get("tracker_log") or str(Path.home() / "wasp-logs" / "wasp-tracker.log")
+        utc, time_ref = self._utc()
+        blob = {
+            "utc": utc,
+            "time_ref": time_ref,
+            "git": git("rev-parse", "HEAD"),
+            "git_dirty": git("status", "--porcelain").splitlines()[:80],
+            "sha256": {
+                "src/wifi_target.py": sha("src/wifi_target.py"),
+                "src/fc_control.py": sha("src/fc_control.py"),
+                "src/tracker.py": sha("src/tracker.py"),
+            },
+            "constants": constants,
+            "settings": settings,
+            "fc_params": params,
+            "video_path": video or None,
+            "tracker_log": tracker_log,
+            "wind": None,
+            "pilot_notes": None,
+            "target_log": None,
+        }
+        path.write_text(json.dumps(blob, indent=1, sort_keys=True) + "\n")
 
     def format_command(self, state, cmd, target_off, sent, live, is_yolo):
         if self.is_intercept:

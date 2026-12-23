@@ -420,7 +420,9 @@ class DroneTracker:
                    follower=self.use_follower, sensitivity=self.mode_name,
                    cam_hfov_deg=None if law is None else math.degrees(law.h_fov),
                    cam_vfov_deg=None if law is None else math.degrees(law.v_fov),
-                   processing_fps=round(self._ui_fps, 1), video_recording=self.record_dir is not None)
+                   processing_fps=round(self._ui_fps, 1), video_recording=self.record_dir is not None,
+                   video_path=str(getattr(self, "_rec_path", "") or ""),
+                   tracker_log=str(Path.home() / "wasp-logs" / "wasp-tracker.log"))
 
 
     def _enhance(self, crop):

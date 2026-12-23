@@ -4,11 +4,15 @@ import json
 import math
 import os
 import sys
+import tempfile
 import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+# A chase rest value learned in a test must not land in the aircraft's file.
+os.environ["WASP_WPNAV_BASELINE"] = os.path.join(
+    tempfile.mkdtemp(prefix="wpnav-base-"), "baseline.json")
 
 from geofence import Geofence
 from mission import Mission, command, parse_fc_param
@@ -99,6 +103,11 @@ def _airborne(target=(37.95, 23.75, 40.0)):
 
 
 class WifiTargetTests(unittest.TestCase):
+    def setUp(self):
+        path = os.environ["WASP_WPNAV_BASELINE"]
+        if os.path.exists(path):
+            os.remove(path)
+
     def test_go_needs_a_target_and_a_fix(self):
         wt = WifiTarget()
         self.assertIn("no target", wt.request_go())
@@ -571,6 +580,117 @@ class WifiTargetTests(unittest.TestCase):
         self.assertFalse(wt.active)
         self.assertEqual(wt.state, "DONE")
         self.assertEqual(fc.mode_name, "ACRO")
+
+    def test_unread_ceilings_are_fetched_and_put_back(self):
+        class LateFC(FakeFC):
+            def request_params(self, names):
+                self.params.update({
+                    "WPNAV_SPEED": 3500.0,
+                    "WPNAV_ACCEL": 566.0,
+                    "WPNAV_JERK": 2.0,
+                    "WPNAV_SPEED_UP": 1000.0,
+                    "WPNAV_SPEED_DN": 1000.0,
+                    "WPNAV_ACCEL_Z": 400.0,
+                })
+
+        fc = LateFC()
+        wt = WifiTarget()
+        mission = StubMission()
+        now = time.perf_counter()
+        wt.keep_fc(now, fc)
+        wt.cycle(now, mission)
+        self.assertEqual(fc.params["WPNAV_SPEED"], 2000.0)
+        self.assertEqual(fc.params["WPNAV_ACCEL"], 500.0)
+        self.assertEqual(fc.params["WPNAV_JERK"], 1.0)
+
+    def test_a_dirty_board_is_back_at_rest_before_the_next_flight(self):
+        fc = FakeFC()
+        fc.params.update({
+            "WPNAV_SPEED": 3500.0,
+            "WPNAV_ACCEL": 566.0,
+            "WPNAV_JERK": 2.0,
+            "WPNAV_SPEED_UP": 1000.0,
+            "WPNAV_SPEED_DN": 1000.0,
+            "WPNAV_ACCEL_Z": 400.0,
+        })
+        wt = WifiTarget()
+        mission = StubMission()
+        now = time.perf_counter()
+        wt.keep_fc(now, fc)
+        wt.cycle(now, mission)
+        self.assertEqual(fc.params["WPNAV_SPEED"], 2000.0)
+        self.assertEqual(fc.params["WPNAV_ACCEL"], 500.0)
+        self.assertEqual(fc.params["WPNAV_JERK"], 1.0)
+        self.assertEqual(fc.params["WPNAV_SPEED_UP"], 250.0)
+        self.assertEqual(fc.params["WPNAV_SPEED_DN"], 250.0)
+        self.assertEqual(fc.params["WPNAV_ACCEL_Z"], 200.0)
+        self.assertEqual(wt.state, "IDLE")
+
+    def test_a_chase_ceiling_does_not_become_the_next_baseline(self):
+        fc = FakeFC()
+        fc.params.update({
+            "WPNAV_SPEED": 3500.0,
+            "WPNAV_ACCEL": 566.0,
+            "WPNAV_JERK": 2.0,
+            "WPNAV_SPEED_UP": 1000.0,
+            "WPNAV_SPEED_DN": 1000.0,
+            "WPNAV_ACCEL_Z": 400.0,
+        })
+        mission = StubMission()
+        wt = WifiTarget()
+        wt.keep_fc(time.perf_counter(), fc)
+        wt.set_target(37.95, 23.75, 40.0)
+        wt.request_go()
+        _pump(wt, fc, mission)
+        self.assertEqual(fc.params["WPNAV_SPEED"], 2000.0)
+        wt.set_auto_engage("1")
+        wt.set_lock_s(0.4)
+        wt.set_hit_mps(35)
+        self._clock(wt, fc, mission, 1.0, sight=(0, 0, 640, 480, 20, 20))
+        self.assertEqual(wt.state, "ENGAGE")
+        self.assertEqual(fc.params["WPNAV_SPEED"], 3500.0)
+        self.assertEqual(fc.params["WPNAV_JERK"], 2.0)
+        self.assertEqual(fc.params["WPNAV_ACCEL_Z"], 400.0)
+        snap = wt.guide_snapshot()
+        self.assertEqual(snap["guide_state"], "CHASE")
+        self.assertIn("line of sight", snap["guide_why"])
+        self.assertIn("g_los_deg", snap)
+        self.assertIn("g_lead_deg", snap)
+        self.assertIn("g_des_vn", snap)
+        self.assertEqual(snap["set_hit_mps"], 35.0)
+        self.assertEqual(snap["set_auto"], 1)
+        self.assertEqual(snap["set_auto_rtl"], 1)
+        self.assertAlmostEqual(snap["tgt_lat"], 37.95)
+        t = wt.now
+        for _ in range(8):
+            t += 0.1
+            wt.set_target(*wt._target)
+            wt._target_t = t
+            wt.keep_fc(t, fc)
+            wt.cycle(t, mission)
+        self.assertEqual(wt.guide_snapshot()["guide_state"], "COAST")
+        self._clock(wt, fc, mission, 2.6)
+        self.assertEqual(wt.state, "RTL")
+        self.assertEqual(fc.params["WPNAV_SPEED"], 2000.0)
+        self.assertEqual(fc.params["WPNAV_ACCEL"], 500.0)
+        self.assertEqual(fc.params["WPNAV_JERK"], 1.0)
+        self.assertEqual(fc.params["WPNAV_SPEED_UP"], 250.0)
+        self.assertEqual(fc.params["WPNAV_SPEED_DN"], 250.0)
+        self.assertEqual(fc.params["WPNAV_ACCEL_Z"], 200.0)
+        fc.params["WPNAV_SPEED"] = 3500.0
+        fc.params["WPNAV_JERK"] = 2.0
+        self._clock(wt, fc, mission, 1.0)
+        self.assertEqual(fc.params["WPNAV_SPEED"], 2000.0)
+        self.assertEqual(fc.params["WPNAV_JERK"], 1.0)
+
+    def test_looking_keeps_the_gentle_brake(self):
+        wt, fc, mission = _airborne()
+        fc.params["WPNAV_ACCEL"] = 500.0
+        wt.set_auto_engage("0")
+        self._clock(wt, fc, mission, 0.6, sight=(0, 0, 640, 480, 20, 20))
+        self.assertEqual(wt.state, "LOOK")
+        self.assertEqual(fc.params["WPNAV_ACCEL"], 100.0)
+        self.assertNotIn("WPNAV_SPEED", fc.params)
 
 
 class CommandTests(unittest.TestCase):

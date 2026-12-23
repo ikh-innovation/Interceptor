@@ -16,6 +16,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+# Publishing a page replays the chase, which must not write the aircraft baseline.
+os.environ.setdefault(
+    "WASP_WPNAV_BASELINE",
+    os.path.join(tempfile.mkdtemp(prefix="wpnav-base-"), "baseline.json"))
 
 import ground_planner as gp
 
@@ -640,6 +644,42 @@ class FlightPublishTests(unittest.TestCase):
             fr.publish_all(logs, out, bins)
             self.assertTrue(os.path.isfile(dest))
             self.assertTrue(os.path.isfile(other))
+        finally:
+            shutil.rmtree(root)
+
+    def test_publish_copies_the_onboard_video_and_leaves_the_original(self):
+        import flight_reconstruction as fr
+
+        root = tempfile.mkdtemp()
+        try:
+            logs = os.path.join(root, "logs")
+            out = os.path.join(root, "by_day")
+            video = os.path.join(root, "video")
+            os.makedirs(logs)
+            os.makedirs(video)
+            good = "t_s,north_m,east_m,alt_m,mode\n0,0,0,10,GUIDED\n1,1,0,11,ACRO\n"
+            csv_path = os.path.join(logs, "control_20261222_110247.csv")
+            with open(csv_path, "w") as handle:
+                handle.write(good)
+            mp4 = os.path.join(video, "flight_20261222_110200_001.mp4")
+            with open(mp4, "wb") as handle:
+                handle.write(b"mp4-bytes")
+            meta = {
+                "video_path": mp4,
+                "tracker_log": os.path.join(root, "wasp-tracker.log"),
+                "git": "abc",
+            }
+            with open(os.path.join(logs, "control_20261222_110247.meta.json"), "w") as handle:
+                json.dump(meta, handle)
+            fr.publish_all(logs, out)
+            dest = os.path.join(out, "2026-12-22", "flight_1", "flight_1_2026-12-22.mp4")
+            copied_meta = os.path.join(out, "2026-12-22", "flight_1", "flight_1_2026-12-22.meta.json")
+            self.assertTrue(os.path.isfile(dest))
+            self.assertTrue(os.path.isfile(mp4))
+            with open(dest, "rb") as handle:
+                self.assertEqual(handle.read(), b"mp4-bytes")
+            with open(copied_meta) as handle:
+                self.assertEqual(json.load(handle)["video_path"], mp4)
         finally:
             shutil.rmtree(root)
 

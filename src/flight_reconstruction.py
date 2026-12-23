@@ -18,7 +18,8 @@ still. frames/ keeps the same white tiles on disk.
 flight_reconstruction/by_day/YYYY-MM-DD/flight_N/flight_N_YYYY-MM-DD.html.
 That same run folder gets the csv copy. The Jetson bin listener's
 fc_YYYYMMDD_HHMMSS.BIN for that arm is moved there as
-flight_N_YYYY-MM-DD.bin. flight_1 is the earliest log that
+flight_N_YYYY-MM-DD.bin. The onboard flight_*.mp4 named in the
+control log's meta file is copied, not moved. flight_1 is the earliest log that
 day. index.json lists the days with the newest day first. A page that
 already matches its log is left as it is. The csv copy is refreshed
 when the log changes.
@@ -1531,6 +1532,95 @@ def _place_log(html_path, src):
         print("publish csv %s: %s" % (src.name, exc), flush=True)
 
 
+def _place_meta(html_path, src):
+    """Copy the once-per-arm fingerprint next to the page."""
+    meta = Path(src).with_suffix(".meta.json")
+    if not meta.is_file():
+        return
+    dest = Path(html_path).with_suffix(".meta.json")
+    try:
+        if dest.is_file() and dest.stat().st_size == meta.stat().st_size:
+            return
+        shutil.copy2(meta, dest)
+    except OSError as exc:
+        print("publish meta %s: %s" % (meta.name, exc), flush=True)
+
+
+def _meta_video(control_csv):
+    path = Path(control_csv).with_suffix(".meta.json")
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    named = raw.get("video_path") if isinstance(raw, dict) else None
+    if not named:
+        return None
+    video = Path(named)
+    try:
+        if video.is_file() and video.stat().st_size > 0:
+            return video
+    except OSError:
+        return None
+    return None
+
+
+def file_flight_video(control_csv, html_path, video_dir=None, window_s=20.0):
+    """Copy the onboard mp4 for this arm next to the page.
+
+    The file in data/video stays. The writer is opened while disarmed, so
+    its name stamp can be earlier than the control log. The meta file records
+    the path at arm. Without that, the copy is the mp4 whose mtime is the
+    disarm time of this control log. A log outside src/data is a test.
+    """
+    html_path = Path(html_path)
+    dest = html_path.with_suffix(".mp4")
+    src = _meta_video(control_csv)
+    if src is None:
+        src = _video_by_mtime(control_csv, video_dir, window_s)
+    if src is None:
+        return None
+    try:
+        if dest.is_file() and dest.stat().st_size == src.stat().st_size:
+            return dest
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest)
+    except OSError as exc:
+        print("video %s: %s" % (src.name, exc), flush=True)
+        return None
+    print("video %s -> %s" % (src.name, dest), flush=True)
+    return dest
+
+
+def _video_by_mtime(control_csv, video_dir, window_s):
+    control_csv = Path(control_csv)
+    if video_dir is None:
+        try:
+            if control_csv.resolve().parent != (ROOT / "src" / "data").resolve():
+                return None
+        except OSError:
+            return None
+        video_dir = ROOT / "src" / "data" / "video"
+    video_dir = Path(video_dir)
+    if not video_dir.is_dir():
+        return None
+    try:
+        stamp = control_csv.stat().st_mtime
+    except OSError:
+        return None
+    best = None
+    best_gap = None
+    for path in video_dir.glob("flight_*.mp4"):
+        try:
+            gap = abs(path.stat().st_mtime - stamp)
+        except OSError:
+            continue
+        if gap > window_s:
+            continue
+        if best_gap is None or gap < best_gap:
+            best, best_gap = path, gap
+    return best
+
+
 def _run_dir(day_dir, number):
     """One folder per flight that day. The page, the csv, and the .bin live here."""
     path = Path(day_dir) / ("flight_%d" % number)
@@ -1559,7 +1649,8 @@ def _drop_page(html_path):
     html_path = Path(html_path)
     if html_path.is_file():
         html_path.unlink()
-    for extra in (html_path.with_suffix(".src"), _log_copy(html_path)):
+    for extra in (html_path.with_suffix(".src"), _log_copy(html_path),
+                  html_path.with_suffix(".mp4"), html_path.with_suffix(".meta.json")):
         if extra.is_file():
             extra.unlink()
     parent = html_path.parent
@@ -1640,8 +1731,10 @@ def publish_all(log_dir=None, out_root=None, bin_dir=None):
                 continue
             if _html_fresh(dest, path):
                 _place_log(dest, path)
+                _place_meta(dest, path)
                 _link_flat(dest)
                 file_flight_bin(path, dest, bin_dir=bin_dir)
+                file_flight_video(path, dest)
                 keep.add(name)
                 flights.append({"n": number, "name": name, "time": _flight_time(path)})
                 skipped += 1
@@ -1656,8 +1749,10 @@ def publish_all(log_dir=None, out_root=None, bin_dir=None):
             write_html(points, dest.parent, name[:-5], name)
             _remember_source(dest, path)
             _place_log(dest, path)
+            _place_meta(dest, path)
             _link_flat(dest)
             file_flight_bin(path, dest, bin_dir=bin_dir)
+            file_flight_video(path, dest)
             keep.add(name)
             flights.append({"n": number, "name": name, "time": _flight_time(path)})
             built += 1
