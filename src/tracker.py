@@ -1467,13 +1467,14 @@ class DroneTracker:
         return ""
 
     def _tell_target(self, fused, cx, cy):
-        """Hand the box, or the tracker's prediction of it, to the GUIDED follower.
+        """Hand a real box, or a follower hit, to the GUIDED chase.
 
-        A frame with no box does not clear the last one. While looking, the
-        follower keeps that aim for two seconds and then goes back to the
-        search. With Auto RTL ticked, three seconds without a box after the
-        chase has started sends it home. Unticked, that loss returns to the
-        search too.
+        The flight loop does not call this with a Kalman prediction. A frame
+        with no box does not clear the last one. While looking, the chase
+        keeps that aim for two seconds and then goes back to the search.
+        With Auto RTL ticked, three seconds without a box after the chase
+        has started sends it home. Unticked, that loss returns to the search
+        too.
         """
         m = getattr(self.ap, "mission", None)
         if m is None or not hasattr(m, "target"):
@@ -1976,7 +1977,11 @@ class DroneTracker:
                 if fused:
                     target_off = (fused[0] - cx_f, fused[1] - cy_f)
 
-            self._tell_target(fused, cx_f, cy_f)
+            # The Kalman prediction still aims the search window and the
+            # follower. It must not refresh the chase. A YOLO box or a
+            # follower hit does.
+            if detected:
+                self._tell_target(fused, cx_f, cy_f)
 
             actually_sent = self.ap.steering
             self._last_sent = bool(actually_sent)

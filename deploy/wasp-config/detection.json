@@ -1,6 +1,6 @@
 {
  "cam": 30,
- "sky": false,
+ "sky": true,
  "engine": 960,
  "follow": true
 }
