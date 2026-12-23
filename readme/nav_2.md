@@ -42,8 +42,8 @@ adapter on the same link.
 
 Binary: `~/ardupilot/build/sitl/bin/arducopter`. Python needs pymavlink.
 The plant stands flat (`stand_pitch_deg=0`). Wind is off. The box is the
-15° camera projected onto the target (about 52.8° by 31.2°, frame
-640×480), with the desk sim's camera vibration. The box is refreshed only
+15° camera projected onto the target (the lens in `wifi_target.py`,
+frame 640×480), with the desk sim's camera vibration. The box is refreshed only
 while its centre is inside the frame. YOLO is not started.
 
 Does a held velocity get flown? Four known vectors, 8 s each, scored on
