@@ -23,7 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sitl_physics import PhysicsConfig, PhysicsProcess  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-FC_PARAMS = ROOT/"deploy"/"fc"/"TBS_LUCID_H7_2026-10-28.param"
+# Live board, read 2026-12-18. The October file in deploy/fc is an older board.
+FC_PARAMS = ROOT/"readme"/"TBS_LUCID_H7_2026-12-18.param"
 HOME = "37.9838,23.7275,100,0"
 
 # Hardware the simulator does not have: ports, OSD, LEDs, CAN, sensor ids,
@@ -43,6 +44,10 @@ DROP_EXACT = {"INS_GYR_CAL", "COMPASS_DEC", "COMPASS_ORIENT", "COMPASS_EXTERNAL"
 SITL_OVERRIDES = {
     "SIM_RATE_HZ": 1200,        # physics frame rate (> SCHED_LOOP_RATE 400)
     "SIM_GPS1_ENABLE": 1,       # the FC has a GPS on GPS1; the EKF still ignores it
+    # The board's 3 is file plus MAVLink. The MAVLink log backend fails its
+    # prearm check in SITL, so the aircraft never becomes ready. File only.
+    # This does not change the velocity controller.
+    "LOG_BACKEND_TYPE": 1,
 }
 
 

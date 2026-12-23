@@ -5,7 +5,7 @@ Drives the real WifiTarget against a point-mass quad. The plant tracks GUIDED
 velocity and position with the WPNAV speed and acceleration that are on the
 fake FC at that moment. A light crosswind (about 2 m/s, with a gust) pulls on
 the craft, and the camera vibrates by a few tenths of a degree. The camera is
-the 15° mount and the 62.2° x 48.8° lens. A box is supplied while the target
+the 15° mount and the lens in wifi_target.py. A box is supplied while the target
 is inside that frame and inside 100 m.
 
 Each case is flown twice: Auto-engage off, then Auto-engage on.
@@ -126,8 +126,12 @@ def _default_wind(t):
     return (0.0, 2.0 + 0.5 * math.sin(t * 1.3))
 
 
-def project(craft, tgt, t=0.0):
-    """Pixels of a 0.30 m target. None when it is outside the 15° camera."""
+def project(craft, tgt, t=0.0, shake=True):
+    """Pixels of a 0.30 m target. None when it is outside the 15° camera.
+
+    shake adds the desk sim's camera vibration. A perfect-detection run
+    passes shake=False so the box is the geometry alone.
+    """
     rn = tgt[0] - craft.n
     re = tgt[1] - craft.e
     rd = -(tgt[2] - craft.alt)  # down
@@ -143,9 +147,10 @@ def project(craft, tgt, t=0.0):
         return None
     az = math.atan2(y_cam, x_cam)
     el = math.atan2(-z_cam, x_cam)
-    vib_az, vib_el = _camera_vibration(t)
-    az += vib_az
-    el += vib_el
+    if shake:
+        vib_az, vib_el = _camera_vibration(t)
+        az += vib_az
+        el += vib_el
     if abs(az) >= HALF_H or abs(el) >= HALF_V:
         return None
     nx = math.tan(az) / math.tan(HALF_H)

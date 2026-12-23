@@ -18,7 +18,7 @@ from geofence import Geofence
 from mission import Mission, command, parse_fc_param
 from wifi_target import (
     ALT_LIMIT, CAM_TILT_DEG, FENCE_MARGIN_M, H_FOV_DEG, MAX_SPEED, TAKEOFF_ALT,
-    V_FOV_DEG, WifiTarget,
+    V_FOV_DEG, Nav2, WifiTarget, WifiTargetCollision,
 )
 
 
@@ -739,3 +739,138 @@ class CommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NavLawTests(unittest.TestCase):
+    def test_collision_pauses_a_steady_cross_and_charges_when_it_does_not_fit(self):
+        def board(vn, ve=0.0):
+            box = type("B", (), {})()
+            box.vn = vn
+            box.ve = ve
+
+            def telemetry(self):
+                return {"vn": self.vn, "ve": self.ve, "vd": 0.0, "heading": 0.0}
+
+            box.telemetry = telemetry.__get__(box, type(box))
+            return box
+
+        def look(wt, range_m):
+            fw = 640.0
+            focal = (fw / 2.0) / math.tan(math.radians(H_FOV_DEG) / 2.0)
+            bw = focal * 0.30 / range_m
+            wt.set_sight(0.0, 0.0, fw, 480.0, bw, bw)
+
+        def run(vn, range_m, v_cross, frames):
+            wt = WifiTargetCollision()
+            wt.state = "ENGAGE"
+            wt.b = board(vn)
+            look(wt, range_m)
+            path = 0.0
+            rate = v_cross / range_m
+            for _ in range(frames):
+                path = wt._steer_path(0.0, rate, 0.0, 0.05)
+            return wt, path
+
+        # 3.8 m/s across at 6.5 m/s fits inside 40° and does not fall.
+        # The aim is asin(3.8/6.5), about 36°, not rate times 3.5 s.
+        held, path = run(6.5, 30.0, 3.8, 46)
+        self.assertIsNotNone(held._speed_ceiling)
+        self.assertGreater(abs(math.degrees(path)), 33.0)
+        self.assertLess(abs(math.degrees(path)), 40.0)
+
+        # The same crossing below 5 m/s does not pause. Nor does a still,
+        # nor a chase that is already within 22° of the collision lead.
+        self.assertIsNone(run(4.2, 30.0, 2.2, 40)[0]._speed_ceiling)
+        self.assertIsNone(run(9.0, 40.0, 0.3, 40)[0]._speed_ceiling)
+        self.assertIsNone(run(9.0, 30.0, 2.4, 50)[0]._speed_ceiling)
+        # 7 m/s of crossing at 7 m/s does not fit inside 40°. Pure chase.
+        fast, fast_path = run(7.0, 30.0, 7.0, 40)
+        self.assertIsNone(fast._speed_ceiling)
+        self.assertAlmostEqual(fast_path, 0.0, places=3)
+
+        # A crossing speed that is falling, even once it would fit, keeps charging.
+        wt = WifiTargetCollision()
+        wt.state = "ENGAGE"
+        wt.b = board(8.0)
+        look(wt, 30.0)
+        for i in range(40):
+            v_cross = 7.0 - 5.0 * i / 39.0
+            wt._steer_path(0.0, v_cross / 30.0, 0.0, 0.05)
+        self.assertIsNone(wt._speed_ceiling)
+
+        # Held, then the crossing speed leaves 40°. The charge resumes,
+        # and a reversal walks through zero instead of snapping across.
+        held, path = run(6.5, 30.0, 3.8, 46)
+        look(held, 30.0)
+        for _ in range(2):
+            path = held._steer_path(0.0, -3.8 / 30.0, 0.0, 0.05)
+        self.assertGreater(math.degrees(path), 8.0)
+        for _ in range(16):
+            path = held._steer_path(0.0, 6.0 / 30.0, 0.0, 0.05)
+        self.assertIsNone(held._speed_ceiling)
+
+        wt = WifiTargetCollision()
+        wt.state = "ENGAGE"
+        wt.b = board(6.5)
+        wt._speed_ceiling = 6.5
+        wt._vn = 8.0
+        wt._ve = 3.0
+        wt._match_airframe(5.0, 2.0, 5.66)
+        self.assertLessEqual(math.hypot(wt._vn, wt._ve), 6.5 + 1e-6)
+        self.assertEqual(wt._slow_off_los(20.0, 0.0), 20.0)
+
+    def test_nav_2_waits_when_the_nose_is_the_wrong_side_of_the_aim(self):
+        # The 6 m/s miss: 9.3 m/s, 22 m, lead +26°, nose 9° the other way.
+        # |lead| still fits the old check. The turn from the nose does not.
+        speed = 9.3
+        range_m = 22.0
+        lead = math.radians(26.0)
+        v_cross = speed * math.sin(lead)
+
+        def board(vn, ve):
+            box = type("B", (), {})()
+            box.vn = vn
+            box.ve = ve
+
+            def telemetry(self):
+                return {"vn": self.vn, "ve": self.ve, "vd": 0.0, "heading": 0.0}
+
+            box.telemetry = telemetry.__get__(box, type(box))
+            return box
+
+        def look(wt):
+            fw = 640.0
+            focal = (fw / 2.0) / math.tan(math.radians(H_FOV_DEG) / 2.0)
+            bw = focal * 0.30 / range_m
+            wt.set_sight(0.0, 0.0, fw, 480.0, bw, bw)
+
+        def fly(cls, herr):
+            wt = cls()
+            wt.state = "ENGAGE"
+            vn = speed * math.cos(herr)
+            ve = speed * math.sin(herr)
+            wt.b = board(vn, ve)
+            look(wt)
+            rate = (v_cross - speed * math.sin(herr)) / range_m
+            path = 0.0
+            for _ in range(46):
+                path = wt._steer_path(0.0, rate, 0.0, 0.05)
+            return wt, path
+
+        col, _col_path = fly(WifiTargetCollision, math.radians(-9.0))
+        self.assertIsNotNone(col._speed_ceiling)
+        late, late_path = fly(Nav2, math.radians(-9.0))
+        self.assertIsNone(late._speed_ceiling)
+        self.assertAlmostEqual(late_path, 0.0, places=3)
+        held, held_path = fly(Nav2, math.radians(10.0))
+        self.assertIsNotNone(held._speed_ceiling)
+        self.assertGreater(abs(math.degrees(held_path)), 20.0)
+        self.assertLess(abs(math.degrees(held_path)), 40.0)
+
+    def test_seeker_leads_on_the_first_rate(self):
+        # origin/seeker aims on the first bearing rate. One frame, box near
+        # the crosshair. The lead is rate times the horizon, not zero.
+        rate = math.radians(8.0)
+        path = WifiTarget()._steer_path(0.0, rate)
+        self.assertGreater(abs(path), math.radians(5.0))
+

@@ -51,6 +51,29 @@ python3 src/tests/sim_seeker_engage.py
 
 It prints one table with Auto-engage off and one with it on.
 
+## Lucid simulation
+
+The scored runs are the JSON aircraft with the December Lucid parameters.
+How to run both laws, where the scores land, and what nav_2 changes are
+in [nav_2.md](nav_2.md). Gazebo is a different aircraft. It is not the
+way to play these runs.
+
+nav_2, the new module:
+
+```bash
+python3 src/tests/sitl_intercept.py --law nav_2
+```
+
+The law on this branch, today's `origin/seeker`:
+
+```bash
+python3 src/tests/sitl_intercept.py --law seeker
+```
+
+While a run is in the air, the top-down view is http://127.0.0.1:8765.
+`TEAM_REPORT.txt` and `index.html` are in the run folder under
+`/tmp/interceptor-intercept/`.
+
 ## Documents
 
 | File | What it covers |
@@ -62,3 +85,4 @@ It prints one table with Auto-engage off and one with it on.
 | [controller.md](controller.md) | Flight-controller parameters |
 | [lte.md](lte.md) | LTE USB stick on the Jetson |
 | [video.md](video.md) | Preview stabilization |
+| [nav_2.md](nav_2.md) | Lucid simulation and the nav_2 law |

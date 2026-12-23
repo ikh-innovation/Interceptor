@@ -465,6 +465,61 @@ def _banner_seeker_view(env):
 
 
 
+def _mavlink_url(conn):
+    return str(conn).startswith(("udp", "tcp"))
+
+
+def _run_sitl(args):
+    """Talk to ArduPilot SITL. The USB flight-controller checks do not apply."""
+    conn = args.sitl
+    if not _mavlink_url(conn):
+        print(f"--sitl needs a MAVLink URL (tcp:, udp:, udpin:), not {conn!r}",
+              flush=True)
+        die(conn)
+
+    if not Path(CAM_DEV).exists():
+        os.environ["WASP_NO_CAMERA"] = "1"
+    # A desk SITL is not a flight. The detector may be on the CPU.
+    os.environ.setdefault("ALLOW_CPU_DETECTOR", "1")
+
+    if not YOLO_PY.exists():
+        print(f"yolo-env python missing: {YOLO_PY}", flush=True)
+        print("the velocity check does not need it:", flush=True)
+        print("    python3 src/tests/sitl_velocity.py", flush=True)
+        die(str(YOLO_PY))
+    if not TRACKER.exists():
+        print(f"tracker.py missing: {TRACKER}", flush=True)
+        die(str(TRACKER))
+    check_detector_device()
+
+    print(f"SITL  {conn}", flush=True)
+    fw, detail = identify_firmware(conn, FC_BAUD)
+    if fw != "ardupilot":
+        print(f"no ArduPilot heartbeat on {conn}", flush=True)
+        print("start Gazebo first:  ./src/tests/sitl_gazebo.sh", flush=True)
+        die(conn)
+
+    from fc_control import COPTER_MODES
+    mode = COPTER_MODES.get(detail["custom_mode"], f"MODE{detail['custom_mode']}")
+    print(f"ArduPilot  {mode}  armed {detail['armed']}", flush=True)
+    print("RC-override check skipped: SITL follows GUIDED velocity", flush=True)
+
+    env = dict(os.environ)
+    env["MAV_CONN"] = conn
+    env["FC_TRANSPORT"] = "mavlink"
+    env["MAV_BAUD"] = str(FC_BAUD)
+
+    _gld = "/usr/lib/aarch64-linux-gnu/libGLdispatch.so.0"
+    if os.path.exists(_gld) and _gld not in env.get("LD_PRELOAD", ""):
+        env["LD_PRELOAD"] = ":".join(
+            x for x in (_gld, env.get("LD_PRELOAD", "")) if x)
+    rc = subprocess.run([str(YOLO_PY), str(TRACKER)], cwd=str(HERE), env=env).returncode
+    if rc < 0:
+        sig = -rc
+        return 0 if sig in (2, 15) else 128 + sig
+    return rc
+
+
 def main():
     global FC_DEV
 
@@ -495,6 +550,13 @@ def main():
                          "http://<jetson-ip>:N/ for /state, /cmd and the camera.")
     ap.add_argument("--no-stream", action="store_true",
                     help="do not serve the drone HTTP API over Wi-Fi")
+    ap.add_argument("--sitl", nargs="?", const="tcp:127.0.0.1:5760", default=None,
+                    metavar="URL",
+                    help="connect to ArduPilot SITL instead of the USB flight "
+                         "controller. The default URL is tcp:127.0.0.1:5760, "
+                         "which src/tests/sitl_gazebo.sh opens. A hus_net "
+                         "uav.sh MAVProxy forward is udpin:127.0.0.1:14550, "
+                         "and that script must not also start its ROS adapter.")
     args = ap.parse_args([a for a in sys.argv[1:] if a != "--"])
 
     direct = not args.router
@@ -539,6 +601,9 @@ def main():
 
     os.environ.setdefault("DISPLAY", ":0")
     banner(intercept)
+
+    if args.sitl:
+        return _run_sitl(args)
 
     if not args.no_wait:
         dev = wait_for_fc_device()

@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>__TITLE__</title>
+<style>
+  body { margin: 0; height: 100vh; display: flex; background: #f3f4f6; color: #14161c;
+    font: 14px/1.4 ui-sans-serif, system-ui, sans-serif; }
+  #stage { position: relative; flex: 1; min-width: 0; }
+  #view { width: 100%; height: 100%; background: #f7f8fb; display: block; cursor: grab; }
+  #card { position: absolute; top: 12px; left: 12px; width: 220px; background: #fff;
+    border: 1px solid #e4e7ec; border-radius: 12px; box-shadow: 0 8px 24px #0002;
+    padding: 10px 12px; pointer-events: none; color: #070835; }
+  #cardtag { font-weight: 700; font-size: 16px; }
+  #cardnote { margin-top: 6px; font-size: 12px; white-space: pre-line; color: #14161c; }
+  canvas.tile { width: 100%; height: auto; background: #fff; border: 1px solid #e4e7ec;
+    border-radius: 8px; image-rendering: pixelated; display: none; margin-top: 8px; }
+  canvas.tile.on { display: block; }
+  aside { width: 260px; box-sizing: border-box; padding: 16px; background: #fff;
+    border-left: 1px solid #e4e7ec; overflow: auto; }
+  h1 { font-size: 15px; margin: 0 0 8px; color: #070835; font-weight: 650; }
+  p { margin: 0 0 10px; color: #5e6872; font-size: 13px; }
+  button { margin: 0 8px 8px 0; border: 1px solid #e4e7ec; background: #fff; color: #070835;
+    border-radius: 8px; padding: 6px 10px; font: inherit; font-weight: 650; cursor: pointer; }
+  .readout { font-variant-numeric: tabular-nums; white-space: pre-line; color: #14161c; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
+  label.tick { display: inline-flex; align-items: center; gap: 6px; margin: 0 14px 8px 0;
+    color: #14161c; font-weight: 650; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="view"></canvas>
+  <div id="card">
+    <div id="cardtag"></div>
+    <canvas class="tile" id="cardimg"></canvas>
+    <div id="cardnote"></div>
+  </div>
+</div>
+<aside>
+  <h1>__TITLE__</h1>
+  <p>Drag to orbit. Scroll to zoom. Move along the path and that moment stays at the top left.</p>
+  <p><span class="swatch" style="background:#2a6ec8"></span>airborne, no box
+     <span class="swatch" style="background:#c0392b"></span>box in the camera
+     <span class="swatch" style="background:#E6B000"></span>ACRO, on the ground
+     <span class="swatch" style="background:#e67e22"></span>target</p>
+  <p><span class="swatch" style="background:#0e7490"></span>commanded velocity, on the point under the cursor. Longer is faster. The orange ring is the closest pass.</p>
+  <p id="veltog">
+    <label class="tick"><input id="showCmd" type="checkbox" checked> Command</label>
+    <label class="tick"><input id="showFlown" type="checkbox" checked> Flown</label>
+  </p>
+  <p id="velnote"><span class="swatch" style="background:#6d28d9"></span>command, the velocity sent to the controller.
+     <span class="swatch" style="background:#0f766e"></span>flown, the velocity the aircraft had.
+     Both start at the same point. Untick one and that side goes away.</p>
+  <p>Roll __ROLL__°. Pitch __PITCH__°. Yaw __YAW__°. __BOXES__ boxes.</p>
+  <p class="readout" id="readout"></p>
+  <p><button id="prev" type="button">Previous box</button><button id="next" type="button">Next box</button></p>
+</aside>
+<script>
+const FLIGHT = __DATA__;
+const canvas = document.getElementById("view");
+const ctx = canvas.getContext("2d");
+const cardtile = document.getElementById("cardimg");
+const cardtag = document.getElementById("cardtag");
+const cardnote = document.getElementById("cardnote");
+const readout = document.getElementById("readout");
+let camYaw = 0.9, camPitch = 0.62, dist = 1.2, selected = 0, noseM = 2, over = false;
+let cx0 = 0, cy0 = 0, cz0 = 0, half = 10, floorZ = 0, viewPane = null;
+function hasAxis(key) { return FLIGHT.some(p => p[key] != null); }
+function viewList() {
+  const cmd = document.getElementById("showCmd").checked && hasAxis("ce");
+  const fly = document.getElementById("showFlown").checked && hasAxis("fe");
+  if (cmd && fly) {
+    const w = canvas.width / 2;
+    return [{kind: "cmd", x: 0, w: w}, {kind: "fly", x: w, w: w}];
+  }
+  if (cmd) return [{kind: "cmd", x: 0, w: canvas.width}];
+  if (fly) return [{kind: "fly", x: 0, w: canvas.width}];
+  return [{kind: "gps", x: 0, w: canvas.width}];
+}
+function fit() {
+  let minE = 1e9, maxE = -1e9, minN = 1e9, maxN = -1e9, minA = 1e9, maxA = -1e9;
+  function take(e, n, a) {
+    if (e == null || n == null || a == null) return;
+    minE = Math.min(minE, e); maxE = Math.max(maxE, e);
+    minN = Math.min(minN, n); maxN = Math.max(maxN, n);
+    minA = Math.min(minA, a); maxA = Math.max(maxA, a);
+  }
+  FLIGHT.forEach(p => {
+    take(p.e, p.n, p.alt);
+    take(p.ce, p.cn, p.ca);
+    take(p.fe, p.fn, p.fa);
+  });
+  cx0 = (minE + maxE) / 2;
+  cy0 = (minN + maxN) / 2;
+  cz0 = (minA + maxA) / 2;
+  half = Math.max(maxE - minE, maxN - minN, maxA - minA, 8) / 2;
+  floorZ = minA;
+  noseM = Math.max(1.2, half * 0.16);
+}
+function resize() {
+  canvas.width = canvas.clientWidth;
+  canvas.height = canvas.clientHeight;
+  draw();
+}
+function projectENU(e, n, alt) {
+  const pane = viewPane || {x: 0, w: canvas.width};
+  const x = e - cx0, y = n - cy0, z = alt - cz0;
+  const cyaw = Math.cos(camYaw), syaw = Math.sin(camYaw);
+  const x1 = cyaw * x + syaw * y;
+  const y1 = -syaw * x + cyaw * y;
+  const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+  const camDist = Math.max(half, 4) * 2.5 * dist;
+  const depth = y1 * cp - z * sp + camDist;
+  const right = x1;
+  const up = y1 * sp + z * cp;
+  const fitPx = Math.min(canvas.height * 0.38, pane.w * 0.36);
+  const focal = fitPx * camDist / Math.max(half, 1);
+  const s = focal / Math.max(depth, camDist * 0.18);
+  return [pane.x + pane.w * 0.5 + right * s, canvas.height * 0.52 - up * s, depth];
+}
+function place(p) {
+  if (viewPane && viewPane.kind === "cmd" && p.ce != null) return {e: p.ce, n: p.cn, alt: p.ca};
+  return p;
+}
+function project(p) {
+  const q = place(p);
+  return projectENU(q.e, q.n, q.alt);
+}
+function color(t) {
+  const u = t == null ? 0.4 : Math.max(0, Math.min(1, t));
+  const g = Math.round(40 + 150 * u);
+  return "rgb(20," + g + ",160)";
+}
+function strokeFarFirst(segments) {
+  segments.sort((a, b) => b.depth - a.depth);
+  segments.forEach(s => {
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.lw;
+    ctx.beginPath();
+    ctx.moveTo(s.a[0], s.a[1]);
+    ctx.lineTo(s.b[0], s.b[1]);
+    ctx.stroke();
+  });
+}
+function draw() {
+  if (!canvas.width || !canvas.height) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const list = viewList();
+  list.forEach((pane, index) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pane.x, 0, pane.w, canvas.height);
+    ctx.clip();
+    viewPane = pane;
+    drawPane();
+    ctx.restore();
+    if (list.length === 2 && index === 0) {
+      ctx.strokeStyle = "#c5cad3";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pane.w + 0.5, 12);
+      ctx.lineTo(pane.w + 0.5, canvas.height - 12);
+      ctx.stroke();
+    }
+  });
+}
+function drawIntegrated(eKey, nKey, aKey, hue, kind) {
+  if (!viewPane || viewPane.kind !== kind) return;
+  const segs = [];
+  for (let i = 0; i < FLIGHT.length - 1; i++) {
+    const p = FLIGHT[i], q = FLIGHT[i + 1];
+    if (p[eKey] == null || q[eKey] == null) continue;
+    const a = projectENU(p[eKey], p[nKey], p[aKey]);
+    const b = projectENU(q[eKey], q[nKey], q[aKey]);
+    segs.push({a, b, depth: (a[2] + b[2]) / 2, color: hue, lw: 2.8});
+  }
+  strokeFarFirst(segs);
+}
+function drawPane() {
+  if (viewPane && viewPane.kind !== "gps") {
+    ctx.fillStyle = viewPane.kind === "cmd" ? "#6d28d9" : "#0f766e";
+    ctx.font = "600 14px sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "top";
+    ctx.fillText(viewPane.kind === "cmd" ? "Command" : "Flown", viewPane.x + viewPane.w - 16, 14);
+  }
+  let minE = 1e9, maxE = -1e9, minN = 1e9, maxN = -1e9;
+  function take(e, n) {
+    if (e == null || n == null) return;
+    minE = Math.min(minE, e); maxE = Math.max(maxE, e);
+    minN = Math.min(minN, n); maxN = Math.max(maxN, n);
+  }
+  FLIGHT.forEach(p => {
+    take(p.e, p.n);
+    take(p.ce, p.cn);
+    take(p.fe, p.fn);
+  });
+  const span = Math.max(maxE - minE, maxN - minN, 8);
+  const step = span > 40 ? 10 : (span > 16 ? 5 : 2);
+  const grid = [];
+  const e0 = Math.floor(minE / step) * step, e1 = Math.ceil(maxE / step) * step;
+  const n0 = Math.floor(minN / step) * step, n1 = Math.ceil(maxN / step) * step;
+  for (let e = e0; e <= e1 + 1e-6; e += step) {
+    const a = projectENU(e, n0, floorZ), b = projectENU(e, n1, floorZ);
+    grid.push({a, b, depth: (a[2] + b[2]) / 2, color: "#d5d8dc", lw: 1});
+  }
+  for (let n = n0; n <= n1 + 1e-6; n += step) {
+    const a = projectENU(e0, n, floorZ), b = projectENU(e1, n, floorZ);
+    grid.push({a, b, depth: (a[2] + b[2]) / 2, color: "#d5d8dc", lw: 1});
+  }
+  strokeFarFirst(grid);
+  const drops = [];
+  FLIGHT.forEach(p => {
+    if (p.label == null) return;
+    const q = place(p);
+    const a = projectENU(q.e, q.n, q.alt), b = projectENU(q.e, q.n, floorZ);
+    drops.push({a, b, depth: (a[2] + b[2]) / 2, color: "rgba(90,100,110,0.45)", lw: 1});
+  });
+  strokeFarFirst(drops);
+  const path = [];
+  for (let i = 0; i < FLIGHT.length - 1; i++) {
+    const a = project(FLIGHT[i]), b = project(FLIGHT[i + 1]);
+    const pilot = (FLIGHT[i].mode || "") === "ACRO";
+    const seen = FLIGHT[i].box || FLIGHT[i + 1].box;
+    const hue = pilot ? "#E6B000" : (seen ? "#c0392b" : color(FLIGHT[i].throttle));
+    path.push({a, b, depth: (a[2] + b[2]) / 2, color: hue, lw: pilot ? 3.2 : (seen ? 3 : 2.6)});
+  }
+  if (!viewPane || viewPane.kind !== "cmd") strokeFarFirst(path);
+  (function drawTarget() {
+    const segs = [];
+    let prev = null;
+    for (let i = 0; i < FLIGHT.length; i++) {
+      const t = FLIGHT[i].tgt;
+      if (!t) { prev = null; continue; }
+      if (prev && (Math.abs(prev.e - t.e) > 0.05 || Math.abs(prev.n - t.n) > 0.05 || Math.abs(prev.alt - t.alt) > 0.05)) {
+        const a = projectENU(prev.e, prev.n, prev.alt);
+        const b = projectENU(t.e, t.n, t.alt);
+        segs.push({a: a, b: b, depth: (a[2] + b[2]) / 2, color: "#e67e22", lw: 2.6});
+      }
+      prev = t;
+    }
+    strokeFarFirst(segs);
+    let mark = null, best = 1e18, bi = -1;
+    for (let i = 0; i < FLIGHT.length; i++) {
+      if (FLIGHT[i].range == null || !FLIGHT[i].tgt) continue;
+      if (FLIGHT[i].range < best) { best = FLIGHT[i].range; bi = i; mark = FLIGHT[i].tgt; }
+    }
+    if (!mark) return;
+    const q = projectENU(mark.e, mark.n, mark.alt);
+    const us = project(FLIGHT[bi]);
+    ctx.save();
+    ctx.strokeStyle = "rgba(230,126,34,0.9)";
+    ctx.fillStyle = "#e67e22";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(us[0], us[1]);
+    ctx.lineTo(q[0], q[1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(us[0], us[1], 8, 0, 7);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(q[0], q[1] - 9);
+    ctx.lineTo(q[0] + 8, q[1]);
+    ctx.lineTo(q[0], q[1] + 9);
+    ctx.lineTo(q[0] - 8, q[1]);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#7a3e00";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.font = "600 12px sans-serif";
+    ctx.fillStyle = "#7a3e00";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillText("target", q[0] + 10, q[1] - 4);
+    ctx.fillText("pass " + best.toFixed(2) + " m", us[0] + 10, us[1] - 8);
+    ctx.restore();
+  })();
+  drawIntegrated("ce", "cn", "ca", "#6d28d9", "cmd");
+  drawIntegrated("fe", "fn", "fa", "#0f766e", "fly");
+  function drawVel(p, width) {
+    if ((p.mode || "") === "ACRO") return;
+    if (p.aim_n == null || p.cmd == null || p.cmd < 0.3) return;
+    const vn = p.aim_n, ve = p.aim_e, up = p.aim_u;
+    const sp = Math.hypot(vn, ve, up) || 1;
+    const len = Math.min(p.cmd * (noseM / 8), noseM * 4.5);
+    const k = len / sp;
+    const tip = projectENU(p.e + ve * k, p.n + vn * k, p.alt + up * k);
+    const base = project(p);
+    ctx.strokeStyle = "#0e7490";
+    ctx.fillStyle = "#0e7490";
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(base[0], base[1]);
+    ctx.lineTo(tip[0], tip[1]);
+    ctx.stroke();
+    const dx = tip[0] - base[0], dy = tip[1] - base[1];
+    const sl = Math.hypot(dx, dy) || 1;
+    const ux = dx / sl, uy = dy / sl;
+    const head = Math.max(7, Math.min(13, sl * 0.45));
+    const px = -uy, py = ux;
+    ctx.beginPath();
+    ctx.moveTo(tip[0], tip[1]);
+    ctx.lineTo(tip[0] - ux * head + px * head * 0.42, tip[1] - uy * head + py * head * 0.42);
+    ctx.lineTo(tip[0] - ux * head - px * head * 0.42, tip[1] - uy * head - py * head * 0.42);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (!viewPane || viewPane.kind !== "cmd") {
+    if (over) drawVel(FLIGHT[selected], 2.6);
+  }
+  ctx.fillStyle = "#111";
+  FLIGHT.forEach(p => {
+    if (p.label == null) return;
+    const q = project(p);
+    ctx.beginPath();
+    ctx.arc(q[0], q[1], 2.6, 0, 7);
+    ctx.fill();
+  });
+  const s = project(FLIGHT[0]), end = project(FLIGHT[FLIGHT.length - 1]);
+  ctx.fillStyle = "#1e8e3e"; ctx.beginPath(); ctx.arc(s[0], s[1], 5, 0, 7); ctx.fill();
+  ctx.fillStyle = "#1c2833"; ctx.beginPath(); ctx.arc(end[0], end[1], 5, 0, 7); ctx.fill();
+  if (over) {
+    const sel = project(FLIGHT[selected]);
+    ctx.strokeStyle = "#e67e22"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sel[0], sel[1], 7, 0, 7); ctx.stroke();
+  }
+  ctx.font = "bold 13px sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "bottom";
+  const placed = [];
+  FLIGHT.forEach(p => {
+    if (p.label == null) return;
+    const q = project(p);
+    const x = q[0] + 7, y = q[1] - 3;
+    if (placed.some(d => (d[0] - x) ** 2 + (d[1] - y) ** 2 < 225)) return;
+    placed.push([x, y]);
+    const text = String(p.label);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255,255,255,0.94)";
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = "#111";
+    ctx.fillText(text, x, y);
+  });
+  const origin = [(viewPane ? viewPane.x : 0) + 58, canvas.height - 58];
+  function axis(x, y, z, name, hue) {
+    const cyaw = Math.cos(camYaw), syaw = Math.sin(camYaw);
+    const x1 = cyaw * x + syaw * y;
+    const y1 = -syaw * x + cyaw * y;
+    const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+    const right = x1, up = y1 * sp + z * cp;
+    const tip = [origin[0] + right * 34, origin[1] - up * 34];
+    ctx.strokeStyle = hue; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(origin[0], origin[1]); ctx.lineTo(tip[0], tip[1]); ctx.stroke();
+    ctx.fillStyle = hue; ctx.font = "12px sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText(name, tip[0] + 3, tip[1]);
+  }
+  axis(1, 0, 0, "E", "#1a5276");
+  axis(0, 1, 0, "N", "#196f3d");
+  axis(0, 0, 1, "up", "#922b21");
+}
+function boxes() {
+  const out = [];
+  FLIGHT.forEach((p, i) => { if (p.box) out.push(i); });
+  return out;
+}
+function drawTile(el, p) {
+  if (!p || !p.box) {
+    el.classList.remove("on");
+    return;
+  }
+  const fw = p.fw || 640, fh = p.fh || 640;
+  const scale = 160 / fw;
+  const w = 160, h = Math.max(2, Math.round(fh * scale));
+  el.width = w;
+  el.height = h;
+  const g = el.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, w, h);
+  const cx = fw * 0.5 * scale, cy = fh * 0.5 * scale;
+  g.strokeStyle = "#000";
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(cx - 7, cy); g.lineTo(cx + 7, cy);
+  g.moveTo(cx, cy - 7); g.lineTo(cx, cy + 7);
+  g.stroke();
+  const boxCx = (fw * 0.5 + p.ex) * scale;
+  const boxCy = (fh * 0.5 + p.ey) * scale;
+  const halfW = Math.max(1, p.bw * scale * 0.5);
+  const halfH = Math.max(1, p.bh * scale * 0.5);
+  g.lineWidth = 2;
+  g.strokeRect(boxCx - halfW, boxCy - halfH, halfW * 2, halfH * 2);
+  el.classList.add("on");
+}
+function show(i) {
+  selected = i;
+  const p = FLIGHT[i];
+  const thr = p.throttle == null ? "-" : p.throttle.toFixed(2);
+  const name = p.label == null ? "" : String(p.label);
+  cardtag.textContent = name || ("t " + p.t.toFixed(1) + " s");
+  drawTile(cardtile, p);
+  const where = p.box
+    ? ("box " + p.ex.toFixed(0) + " px right, " + p.ey.toFixed(0) + " px down from center")
+    : "no detection";
+  const gps = (p.lat == null || p.lon == null) ? "" : (p.lat.toFixed(7) + ", " + p.lon.toFixed(7));
+  const speed = p.speed == null ? "" : (p.speed.toFixed(1) + " m/s");
+  const climb = p.climb == null ? "" : ((p.climb >= 0 ? "+" : "") + p.climb.toFixed(1) + " m/s climb");
+  const signed = (v) => (v >= 0 ? "+" : "") + v.toFixed(1);
+  const aimText = (v) => (v >= 0 ? "+" : "") + v.toFixed(2);
+  const velocity = (p.aim_n == null) ? ""
+    : ("command  N " + aimText(p.aim_n) + "  E " + aimText(p.aim_e)
+       + "  up " + aimText(p.aim_u)
+       + (p.cmd == null ? "" : "   command " + p.cmd.toFixed(1) + " m/s"));
+  cardnote.textContent = (p.mode ? p.mode + "\n" : "")
+    + (p.phase ? p.phase + "\n" : "")
+    + (gps ? gps + "\n" : "")
+    + where + "\n"
+    + "t " + p.t.toFixed(2) + " s"
+    + (speed ? "   " + speed : "")
+    + (climb ? "\n" + climb : "")
+    + (velocity ? "\n" + velocity : "");
+  const lines = [];
+  if (name) lines.push(name);
+  if (p.mode) lines.push(p.mode);
+  if (p.phase) lines.push(p.phase);
+  lines.push("t " + p.t.toFixed(2) + " s");
+  if (gps) lines.push("gps " + gps);
+  if (p.fix != null || p.sats != null) {
+    lines.push("fix " + (p.fix == null ? "-" : p.fix) + "   sats " + (p.sats == null ? "-" : p.sats));
+  }
+  lines.push("north " + p.n.toFixed(1) + " m   east " + p.e.toFixed(1) + " m   alt " + p.alt.toFixed(1) + " m");
+  if (speed || climb) lines.push([speed, climb].filter(Boolean).join("   "));
+  if (velocity) lines.push(velocity);
+  lines.push("roll " + p.roll.toFixed(1) + "°   pitch " + p.pitch.toFixed(1) + "°   yaw " + p.yaw.toFixed(1) + "°");
+  lines.push("throttle " + thr);
+  if (p.battery_v != null) lines.push("battery " + p.battery_v.toFixed(2) + " V" + (p.battery_pct == null ? "" : "   " + p.battery_pct.toFixed(0) + "%"));
+  if (p.range != null) lines.push("range " + p.range.toFixed(1) + " m");
+  lines.push(where);
+  readout.textContent = lines.join("\n");
+  draw();
+}
+function nearest(mx, my) {
+  const proj = FLIGHT.map(project);
+  let best = 0, bestD = 1e18;
+  for (let i = 0; i < proj.length; i++) {
+    const d = (proj[i][0] - mx) ** 2 + (proj[i][1] - my) ** 2;
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  for (let i = 0; i < proj.length - 1; i++) {
+    const a = proj[i], b = proj[i + 1];
+    const vx = b[0] - a[0], vy = b[1] - a[1];
+    const len2 = vx * vx + vy * vy || 1;
+    let u = ((mx - a[0]) * vx + (my - a[1]) * vy) / len2;
+    u = Math.max(0, Math.min(1, u));
+    const x = a[0] + u * vx, y = a[1] + u * vy;
+    const d = (x - mx) ** 2 + (y - my) ** 2;
+    if (d < bestD) { bestD = d; best = (u < 0.5 ? i : i + 1); }
+  }
+  return {i: best, d: Math.sqrt(bestD)};
+}
+let dragging = false, lx = 0, ly = 0;
+function paneAt(x) {
+  const list = viewList();
+  for (let i = 0; i < list.length; i++) {
+    if (x >= list[i].x && x < list[i].x + list[i].w) return list[i];
+  }
+  return list[0];
+}
+function aimAt(ev) {
+  const r = canvas.getBoundingClientRect();
+  const x = ev.clientX - r.left;
+  viewPane = paneAt(x);
+  const hit = nearest(x, ev.clientY - r.top);
+  const near = hit.d <= 26;
+  if (near) {
+    over = true;
+    if (hit.i !== selected) show(hit.i);
+    else draw();
+  } else if (over) {
+    over = false;
+    draw();
+  }
+}
+canvas.addEventListener("pointerdown", ev => {
+  dragging = true; lx = ev.clientX; ly = ev.clientY;
+  canvas.setPointerCapture(ev.pointerId);
+  if (over) { over = false; draw(); }
+});
+canvas.addEventListener("pointerup", ev => { dragging = false; aimAt(ev); });
+canvas.addEventListener("pointerleave", () => {
+  if (!over) return;
+  over = false;
+  draw();
+});
+canvas.addEventListener("pointermove", ev => {
+  if (dragging) {
+    camYaw += (ev.clientX - lx) * 0.008;
+    camPitch = Math.max(0.15, Math.min(1.35, camPitch + (ev.clientY - ly) * 0.006));
+    lx = ev.clientX; ly = ev.clientY;
+    draw();
+    return;
+  }
+  aimAt(ev);
+});
+canvas.addEventListener("wheel", ev => {
+  ev.preventDefault();
+  dist = Math.max(0.55, Math.min(3.6, dist * (ev.deltaY > 0 ? 1.08 : 0.92)));
+  draw();
+}, {passive: false});
+canvas.addEventListener("click", ev => {
+  const r = canvas.getBoundingClientRect();
+  const x = ev.clientX - r.left;
+  viewPane = paneAt(x);
+  const hit = nearest(x, ev.clientY - r.top);
+  if (hit.d <= 26) show(hit.i);
+});
+document.getElementById("prev").onclick = () => {
+  const ids = boxes().filter(i => i < selected);
+  show(ids.length ? ids[ids.length - 1] : selected);
+};
+document.getElementById("next").onclick = () => {
+  const ids = boxes().filter(i => i > selected);
+  show(ids.length ? ids[0] : selected);
+};
+window.addEventListener("resize", resize);
+function armToggle(id, key) {
+  const box = document.getElementById(id);
+  if (!hasAxis(key)) {
+    box.checked = false;
+    box.parentElement.style.display = "none";
+  }
+  box.onchange = () => draw();
+}
+armToggle("showCmd", "ce");
+armToggle("showFlown", "fe");
+if (!hasAxis("ce") && !hasAxis("fe")) document.getElementById("velnote").style.display = "none";
+fit();
+const start = parseInt(String(location.hash || "").replace("#", ""), 10);
+show(Number.isFinite(start) && start >= 0 && start < FLIGHT.length ? start : 0);
+resize();
+</script>
+</body>
+</html>

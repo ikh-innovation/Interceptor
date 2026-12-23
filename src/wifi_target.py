@@ -83,6 +83,17 @@ _GUIDE_NUM_KEYS = (
 # The chase no longer estimates range from the box. The desk plant still
 # draws a 0.30 m target, so this width stays.
 TARGET_WIDTH_M = 0.30
+
+# nav_2 only. The seeker aim above does not read these.
+LEAD_OFF_DEG = 8.0
+LEAD_OFF_S = 0.50
+LEAD_SIGN_S = 0.45
+LEAD_SIGN_DPS = 2.0
+OFF_LOS_DEG = 10.0
+OFF_LOS_SPAN_DEG = 20.0
+SLOW_MPS = 4.0
+STALE_HOLD_S = 0.25
+VEL_P_DEFAULT = 2.0
 PRE_ARM_TIMEOUT = 8.0
 ARM_TIMEOUT     = 5.0
 TAKEOFF_TIMEOUT = 30.0
@@ -1336,6 +1347,805 @@ class WifiTarget:
             if self.now - t0 > MODE_TIMEOUT:
                 raise _TargetFail(f"FC did not switch to {name}")
             yield
+
+
+
+class _NavCommand(WifiTarget):
+    """Command path for nav_2. WifiTarget itself stays the seeker law.
+
+    cycle() is still WifiTarget.cycle, so the WPNAV writes run here too.
+    The aim and the velocity packet are the nav_2 path.
+    """
+
+    def __init__(self, log=None):
+        super().__init__(log=log)
+        self._los_prev = None
+        self._los_rate_f = None
+        self._lead_off_t = 0.0
+        self._lead_sign = 0
+        self._lead_sign_t = 0.0
+
+    def _leave_visual(self):
+        super()._leave_visual()
+        self._los_prev = None
+        self._los_rate_f = None
+        self._lead_off_t = 0.0
+        self._lead_sign = 0
+        self._lead_sign_t = 0.0
+
+    def _angles(self, sight, roll=0.0):
+        """Azimuth and elevation of the box, with the bank taken back out.
+
+        The camera is tilted up and fixed to the body, so a bank rotates the
+        horizon in the image. Undo the tilt, undo the roll, put the tilt back.
+        A target on the horizon stays at horizon elevation. roll is radians,
+        positive with the right wing down.
+        """
+        ex, ey, fw, fh, bw, _bh = sight
+        nx = _clamp(2.0 * ex / fw, -1.0, 1.0)
+        ny = _clamp(2.0 * ey / fh, -1.0, 1.0)
+        x_c = 1.0
+        y_c = nx * math.tan(math.radians(H_FOV_DEG) / 2.0)  # right
+        z_c = ny * math.tan(math.radians(V_FOV_DEG) / 2.0)  # down
+        if abs(roll) > 1e-4:
+            tilt = math.radians(CAM_TILT_DEG)
+            ct, st = math.cos(tilt), math.sin(tilt)
+            cr, sr = math.cos(roll), math.sin(roll)
+            # The 15° mount is a rotation about the right axis. Invert it.
+            xb = x_c * ct + z_c * st
+            yb = y_c
+            zb = -x_c * st + z_c * ct
+            # Positive roll spins about the body forward axis.
+            x0 = xb
+            y0 = yb * cr - zb * sr
+            z0 = yb * sr + zb * cr
+            x_c = x0 * ct - z0 * st
+            y_c = y0
+            z_c = x0 * st + z0 * ct
+        az = math.atan2(y_c, x_c)
+        el_cam = math.atan2(-z_c, x_c)
+        return az, el_cam, bw, fw
+    def _yaw_slew_dps(self):
+        """ATC_SLEW_YAW, in degrees per second. The board stores centidegrees."""
+        current = getattr(self.b, "params", None) or {}
+        raw = current.get("ATC_SLEW_YAW") if isinstance(current, dict) else None
+        try:
+            num = float(raw)
+        except (TypeError, ValueError):
+            num = 0.0
+        if num >= 100.0:
+            return num / 100.0
+        return 60.0
+    def _yaw_toward(self, yaw_rad, az, dt):
+        """Turn onto the shaped angle. The rate stays inside the board's slew.
+
+        az is the damped camera angle, already near zero as the box arrives,
+        and it cannot point the other way until the box has crossed. The
+        quiet fade inside 1.5° is the last bit of that.
+        """
+        desired = math.degrees(yaw_rad + az) % 360.0
+        if self._yaw_cmd is None:
+            self._yaw_cmd = math.degrees(yaw_rad) % 360.0
+        err = (desired - self._yaw_cmd + 540.0) % 360.0 - 180.0
+        slew = self._yaw_slew_dps()
+        rate = _clamp(err / 0.40, -slew, slew)
+        quiet = math.radians(1.5)
+        if abs(az) < quiet:
+            rate *= abs(az) / quiet
+        self._yaw_cmd = (self._yaw_cmd + rate * dt) % 360.0
+        return self._yaw_cmd
+    def _los_aim(self, yaw, az, dt):
+        """Line of sight and its rate, taken once per new frame.
+
+        The yaw paired with the pixels is the yaw of that frame. Between
+        frames the nose moves and the pixels do not. Counting that as target
+        motion fills the lead. A delay that is the same on every frame
+        cancels in the difference. Until the next frame the last rate is held.
+        """
+        stamp = self._sight_stamp()
+        if (self._los_stamp is not None and stamp == self._los_stamp
+                and self._los_prev is not None):
+            return self._los_prev, self._los_rate_f or 0.0
+        los = _wrap_pi(yaw + az)
+        prev = self._los_prev
+        prev_stamp = self._los_stamp
+        self._los_stamp = stamp
+        if prev is None or not prev_stamp or stamp <= prev_stamp or dt <= 0.0:
+            self._los_prev = los
+            self._los_rate_f = 0.0
+            return los, 0.0
+        frame_dt = max(1e-3, min(0.5, stamp - prev_stamp))
+        delta = _wrap_pi(los - prev)
+        smooth = _wrap_pi(prev + (frame_dt / (0.12 + frame_dt)) * delta)
+        raw = _clamp(_wrap_pi(smooth - prev) / frame_dt, -1.5, 1.5)
+        self._los_prev = smooth
+        return smooth, self._smooth_rate("_los_rate_f", raw, frame_dt, tau=0.15)
+    def _sight_stamp(self):
+        with self._lock:
+            return self._sight_t
+    def _steer_path(self, los, los_rate, az, dt):
+        """Aim along the line of sight. Lead only after a real cross develops.
+
+        The aim itself is not bank-limited. The command that follows it is:
+        sideways accel stays inside the chase bank, and accel along the nose
+        stays inside the pitch the lens can accept. A second bank limit here
+        made the aim lag the crossing target, so the aircraft arrived behind it.
+
+        Full lead on every moving bearing did the opposite to a target that
+        was still ahead. Our own miss looks like a crossing rate, LEAD_S
+        aims further off the line, and the aircraft follows that crab.
+        """
+        if abs(az) > math.radians(LEAD_OFF_DEG):
+            self._lead_off_t += dt
+        else:
+            self._lead_off_t = 0.0
+        sign = 0
+        if abs(los_rate) >= math.radians(LEAD_SIGN_DPS):
+            sign = 1 if los_rate > 0.0 else -1
+        if sign != 0 and sign == self._lead_sign:
+            self._lead_sign_t += dt
+        else:
+            self._lead_sign = sign
+            self._lead_sign_t = dt if sign != 0 else 0.0
+        lead = 0.0
+        if self._lead_off_t >= LEAD_OFF_S and self._lead_sign_t >= LEAD_SIGN_S:
+            # Full lead while the bearing keeps moving. When it stops, the
+            # target has turned, and the long lead would aim past the turn.
+            moving = min(1.0, abs(los_rate) / math.radians(5.0))
+            horizon = 1.0 + (LEAD_S - 1.0) * moving
+            lead = _clamp(los_rate * horizon,
+                          -math.radians(40.0), math.radians(40.0))
+        self._path_hdg = _wrap_pi(los + lead)
+        return self._path_hdg
+    def _slow_off_los(self, speed, los):
+        """Cut speed when the velocity heading has left the line of sight.
+
+        The lower command is what _match_airframe is then allowed to publish,
+        so the aircraft can brake and the turn radius shrinks. A heading
+        inside OFF_LOS_DEG keeps the chase speed.
+        """
+        meas = self._own_vel()
+        vn, ve = self._vn, self._ve
+        if meas is not None and math.hypot(meas[0], meas[1]) >= 1.5:
+            vn, ve = meas[0], meas[1]
+        if math.hypot(vn, ve) < 1.5:
+            return speed
+        err = abs(_wrap_pi(math.atan2(ve, vn) - los))
+        if err <= math.radians(OFF_LOS_DEG):
+            return speed
+        span = math.radians(OFF_LOS_SPAN_DEG)
+        k = _clamp((err - math.radians(OFF_LOS_DEG)) / span, 0.0, 1.0)
+        floor = min(speed, SLOW_MPS)
+        return speed + (floor - speed) * k
+    def _turn_toward(self, speed, a_down, a_up, los):
+        """Spend the lean on the turn while the velocity is off the target.
+
+        Commanding more speed than we are flying holds the nose near
+        ANGLE_MAX. The roll is then a few degrees, the heading lags the
+        line of sight, and the pass is about a metre wide. Inside 5° the
+        chase speed stays. Wider than that, the command keeps the speed we
+        already have and points it at the line, so the tilt becomes bank.
+        Past 12° the speed itself comes down, because a 10 m/s turn cannot
+        close half a metre. Once the velocity is back on the line, the chase
+        may speed up again.
+        """
+        meas = self._own_vel()
+        if meas is None:
+            return speed, a_down, a_up
+        ms = math.hypot(meas[0], meas[1])
+        if ms < 1.5:
+            return speed, a_down, a_up
+        err = abs(_wrap_pi(math.atan2(meas[1], meas[0]) - los))
+        # Forward accel used to take the whole ANGLE_MAX as nose-down, so the
+        # roll was a few degrees and the velocity could not bend onto the
+        # target. Cap that accel near 12°. A level target stays in this
+        # camera, and the rest of the tilt can bank toward the line.
+        a_down = min(a_down, 9.80665 * math.tan(math.radians(12.0)))
+        if err > math.radians(5.0) and ms >= 6.0:
+            # More than about 1 m/s of extra forward speed is what pins the
+            # nose. Keep that sliver so the picture stays, and no more.
+            speed = min(speed, ms + 1.0)
+        return speed, a_down, a_up
+    def _bleed_to_los(self, los, dt):
+        """Point the remembered command along los and bleed it toward SLOW_MPS.
+
+        Used once the picture has been gone long enough that the last fast
+        heading is no longer where the target was. The airframe clamp still
+        decides how hard that brake may be.
+        """
+        speed = math.hypot(self._vn, self._ve)
+        target = min(speed, SLOW_MPS)
+        dn = target * math.cos(los) - self._vn
+        de = target * math.sin(los) - self._ve
+        step = VERT_ACCEL * dt
+        mag = math.hypot(dn, de)
+        if mag > step > 0.0:
+            dn *= step / mag
+            de *= step / mag
+        self._vn += dn
+        self._ve += de
+        self._a_cmd += _clamp(0.0 - self._a_cmd, -CMD_JERK_OFF * dt, CMD_JERK_OFF * dt)
+        # 10° is the most nose-up this camera budgets anywhere. The picture
+        # is already gone, so the brake may use that whole budget to rise
+        # back toward the last line of sight.
+        self._match_airframe(
+            9.80665 * math.tan(math.radians(14.0)),
+            9.80665 * math.tan(math.radians(10.0)),
+            9.80665 * math.tan(math.radians(self._lean_deg())),
+        )
+    def _stop_past_path(self, path):
+        """Drop any command angle that has already passed the line of sight.
+
+        The airframe clamp is a rectangle in the nose frame. A few degrees
+        off the line can sit in the corner of that rectangle, so the packet
+        points past the target, the aircraft follows, and it walks through
+        the line. The speed the clamp just chose stays. Only the extra angle
+        is removed.
+        """
+        meas = self._own_vel()
+        if meas is None or path is None:
+            return
+        flown_s = math.hypot(meas[0], meas[1])
+        cmd_s = math.hypot(self._vn, self._ve)
+        if flown_s < 1.5 or cmd_s < 1.0:
+            return
+        flown = math.atan2(meas[1], meas[0])
+        commanded = math.atan2(self._ve, self._vn)
+        to_path = _wrap_pi(path - flown)
+        to_cmd = _wrap_pi(commanded - flown)
+        if to_path * to_cmd <= 0.0:
+            return
+        if abs(to_cmd) <= abs(to_path) + math.radians(2.0):
+            return
+        self._vn = cmd_s * math.cos(path)
+        self._ve = cmd_s * math.sin(path)
+    def _command_center(self, dt, chase):
+        """Keep the nose on the box. Fly the velocity ahead of that line of sight.
+
+        The camera looks 15° up, so a level target sits low in the frame.
+        Altitude follows its elevation above the horizon, not that offset.
+        The velocity command is its own setpoint. It is not rebuilt from the
+        measured speed: that glued PSC.DV to PSC.VX and the chase never asked
+        for the hit speed. Forward accel stays inside the pitch the lens can
+        accept. A gap of one frame repeats the last packet. After that the
+        last fast heading is dropped and the last line of sight is held, slowed.
+        """
+        b = self.b
+        sight = self._sight_now()
+        if sight is None:
+            return
+        dt = max(dt, 1e-3)
+        if not self._sight_fresh(dt):
+            # The pixels still stored are where the box was. Steering on them
+            # after the camera has moved turns the aircraft away from it.
+            # The last climb or dive is released, so a lost picture does not
+            # keep a full vertical command until the loss timer.
+            self._vd += _clamp(0.0 - self._vd, -VERT_ACCEL * dt, VERT_ACCEL * dt)
+            seen = self._sight_stamp()
+            gone = self.now - seen if seen else 0.0
+            if gone >= STALE_HOLD_S and self._los_prev is not None:
+                self._bleed_to_los(self._los_prev, dt)
+            yaw_deg = self._yaw_cmd
+            if yaw_deg is None:
+                yaw_deg = math.degrees(self._att()["yaw"])
+            self._speed_cmd = math.hypot(self._vn, self._ve)
+            b.guided_velocity(self._vn, self._ve, self._vd, yaw_deg=yaw_deg)
+            return
+        att = self._att()
+        yaw = att["yaw"]
+        pitch = att.get("pitch")
+        if pitch is None:
+            pitch = 0.0
+        roll = att.get("roll") or 0.0
+        az, el_cam, _bw, _fw = self._angles(sight, roll)
+        cmd_az = self._shape_error("_az_f", az, dt)
+        cmd_el = self._shape_error("_el_f", el_cam, dt)
+        # Image rate still ends a lock early when the box is running out.
+        # The lead itself uses the inertial rate, below.
+        self._smooth_rate("_az_rate_f", self._az_rate, dt)
+        # Horizon elevation. Pitch + 15° + camera angle. A level target is 0
+        # even though it is 15° below the crosshair.
+        world_el = pitch + math.radians(CAM_TILT_DEG) + el_cam
+        cmd_w = self._shape_error("_w_f", world_el, dt)
+        w_rate = self._smooth_rate("_w_rate_f", self._w_rate, dt)
+        lead_w = _clamp(w_rate * 0.5, -math.radians(8.0), math.radians(8.0))
+        el_fly = cmd_w + lead_w
+        with self._lock:
+            v_max = self._hit_mps
+        if chase:
+            if self._chase_since is None:
+                self._chase_since = self.now
+            ramp = _clamp((self.now - self._chase_since) / 0.6, 0.0, 1.0)
+            # Slow only while the box itself is off the lens. The lead is in
+            # the velocity heading, so it must not look like a corner.
+            az_k = max(0.0, 1.0 - abs(cmd_az) / math.radians(46.0))
+            excess = max(0.0, abs(el_fly) - math.radians(12.0))
+            el_k = max(0.2, 1.0 - excess / math.radians(22.0))
+            s = v_max * az_k * el_k * ramp
+            vd_cap = min(8.0, v_max)
+        else:
+            # Centering. Yaw and climb only. Forward speed stays at rest, or
+            # brakes toward rest if the search was already moving. The brake
+            # uses the lens pitch below, so the nose does not toss the box out.
+            s = 0.0
+            vd_cap = 6.0
+        # Elevation the box would have with the nose level. Budgeting from
+        # the measured elevation makes the cap collapse as soon as the nose
+        # drops, and the accel then hunts.
+        g = 9.80665
+        half = math.radians(V_FOV_DEG) * 0.5
+        guard = math.radians(6.0)
+        el_level = el_cam + pitch
+        # Extra pitch when the nose is on the aim and either the box is on
+        # the crosshair or the target is already at the right height. A level
+        # target sits ~15° low in this camera even when the height is right.
+        on_cross = (chase and abs(cmd_az) < math.radians(6.0)
+                    and (abs(cmd_el) < math.radians(6.0)
+                         or abs(el_fly) < math.radians(6.0)))
+        # 14° while the box is off the crosshair. On it, the lens still
+        # limits the nose: half the vertical field minus the guard.
+        pitch_cap = math.radians(20.0 if on_cross else 14.0)
+        room_down = _clamp(half - guard - el_level, 0.0, pitch_cap)
+        room_up = _clamp(half - guard + el_level, math.radians(2.0), math.radians(10.0))
+        a_down = g * math.tan(room_down)
+        a_up = g * math.tan(room_up)
+        # Move the command toward the collision heading. The step along the
+        # nose is the pitch; it stays inside the lens. The step sideways is
+        # the bank. Measured speed is not copied back in, so a lag cannot
+        # pull the command down with it.
+        los, los_rate = self._los_aim(yaw, az, dt)
+        path = self._steer_path(los, los_rate, az, dt)
+        if chase:
+            s = self._slow_off_los(s, los)
+            s, a_down, a_up = self._turn_toward(s, a_down, a_up, los)
+        des_n = s * math.cos(path)
+        des_e = s * math.sin(path)
+        dn = des_n - self._vn
+        de = des_e - self._ve
+        fx, fy = math.cos(yaw), math.sin(yaw)
+        a_fwd = _clamp((dn * fx + de * fy) / dt, -a_up, a_down)
+        jerk = CMD_JERK if on_cross else CMD_JERK_OFF
+        self._a_cmd += _clamp(a_fwd - self._a_cmd, -jerk * dt, jerk * dt)
+        df = self._a_cmd * dt
+        a_lat = g * math.tan(math.radians(self._lean_deg()))
+        dr = _clamp((-dn * fy + de * fx), -a_lat * dt, a_lat * dt)
+        self._vn += df * fx - dr * fy
+        self._ve += df * fy + dr * fx
+        sp = math.hypot(self._vn, self._ve)
+        if sp > v_max > 1e-3:
+            self._vn *= v_max / sp
+            self._ve *= v_max / sp
+        # The integrator remembers the hit speed. The packet the H7 sees
+        # stays a small gap from the speed already flown, so PSC_VELXY_P
+        # does not spend the whole lean catching up. The gap moves up as
+        # the aircraft does, and the chase still reaches the ceiling.
+        self._match_airframe(a_down, a_up, a_lat)
+        self._stop_past_path(path)
+        v_along = math.hypot(self._vn, self._ve)
+        # Full vertical speed at 8° above or below the horizon. While closing,
+        # also fly along that line of sight. The two are not added: the
+        # stronger one in the right direction wins, so a level target holds
+        # its height instead of diving to the crosshair.
+        vd_fb = -_clamp(el_fly * (vd_cap / math.radians(8.0)), -vd_cap, vd_cap)
+        vd_los = 0.0
+        if chase and v_along > 0.0:
+            vd_los = -v_along * math.tan(
+                _clamp(el_fly, math.radians(-30.0), math.radians(30.0)))
+        vd_d = min(vd_fb, vd_los) if el_fly >= 0.0 else max(vd_fb, vd_los)
+        vd_d = _clamp(vd_d, -vd_cap, vd_cap)
+        # Same 4 m/s² as WPNAV_ACCEL_Z, so PSC.DVZ can follow the packet.
+        self._vd += _clamp(vd_d - self._vd, -VERT_ACCEL * dt, VERT_ACCEL * dt)
+        self._vd = _clamp(self._vd, -vd_cap, vd_cap)
+        self._speed_cmd = math.hypot(self._vn, self._ve)
+        b.guided_velocity(self._vn, self._ve, self._vd,
+                          yaw_deg=self._yaw_toward(yaw, cmd_az, dt))
+    def _vel_p(self):
+        """PSC_VELXY_P. A speed error of 1 m/s asks for this many m/s²."""
+        current = getattr(self.b, "params", None) or {}
+        raw = current.get("PSC_VELXY_P") if isinstance(current, dict) else None
+        try:
+            p = float(raw)
+        except (TypeError, ValueError):
+            p = 0.0
+        if p <= 0.0:
+            p = VEL_P_DEFAULT
+        return p
+    def _match_airframe(self, a_fwd, a_brake, a_lat):
+        """Keep the horizontal packet inside the accel the lens and the bank can fly.
+
+        The command is still aimed at the hit speed. Measured speed is not
+        copied over it. Only the part the position controller would turn into
+        extra lean is pulled back. No measured velocity means the last
+        integrated command goes out unchanged.
+        """
+        meas = self._own_vel()
+        if meas is None:
+            return
+        p = self._vel_p()
+        yaw = self._att()["yaw"]
+        fx, fy = math.cos(yaw), math.sin(yaw)
+        dn = self._vn - meas[0]
+        de = self._ve - meas[1]
+        fwd = _clamp(dn * fx + de * fy, -a_brake / p, a_fwd / p)
+        lat = _clamp(-dn * fy + de * fx, -a_lat / p, a_lat / p)
+        self._vn = meas[0] + fwd * fx - lat * fy
+        self._ve = meas[1] + fwd * fy + lat * fx
+
+class WifiTargetV4(_NavCommand):
+    """The fix, plus a speed ceiling when the bearing is outrunning the turn.
+
+    Steady drag pitch on this quad leaves about 48°/s of turn at 6 m/s and
+    about 12°/s at 10 m/s. A bearing rate that climbs by a few degrees over
+    two seconds, and is already a sizable share of that turn, means more
+    speed would be spent as nose-down and the velocity could not follow.
+    The packet then stops leading the flown speed, so the aircraft holds
+    the speed it has. The aim stays the current law's lead. A bearing rate
+    that falls over those two seconds releases the ceiling: that is a line
+    already being settled, and the chase may speed up. The current law, v2,
+    and v3 are unchanged.
+    """
+
+    # Stop adding speed once the steady turn rate is under this multiple of
+    # the bearing rate. At 6 m/s that multiple is a bearing of about 6°/s.
+    TURN_MARGIN = 8.0
+    _RATE_WINDOW = 2.0
+    _RATE_RISE = math.radians(2.0)
+    _RATE_RISE_MAX = math.radians(12.0)
+    _RATE_FLOOR = math.radians(4.0)
+    _RATE_CEIL = math.radians(25.0)
+    _MASS_KG = 0.9
+    _ROTOR_DRAG = 0.27
+    _BODY_CDA = 0.03
+    _RHO = 1.225
+
+    def __init__(self, log=None):
+        super().__init__(log=log)
+        self._speed_ceiling = None
+        self._rate_abs_f = None
+        self._rate_hist = []
+
+    def _turn_rate(self, speed):
+        """Steady turn rate (rad/s) once the extra nose-down accel is gone.
+
+        Rotor drag and the body drag take a pitch. ANGLE_MAX minus that
+        pitch is the bank left to bend the velocity. The binary search is
+        the sim's own drag balance, tan(pitch) = drag / weight.
+        """
+        speed = max(float(speed), 0.5)
+        g = 9.80665
+        lean = math.radians(self._lean_deg())
+        a_max = g * math.tan(lean)
+        hover = self._MASS_KG * g
+        lo, hi = 1e-3, lean
+        for _ in range(24):
+            mid = 0.5 * (lo + hi)
+            scale = min(3.0, max(0.3, 1.0 / math.sqrt(max(1e-3, math.cos(mid)))))
+            drag = (self._ROTOR_DRAG * scale * speed
+                    + 0.5 * self._RHO * self._BODY_CDA * speed * speed)
+            if drag > hover * math.tan(mid):
+                lo = mid
+            else:
+                hi = mid
+        a_drag = g * math.tan(0.5 * (lo + hi))
+        a_lat = math.sqrt(max(0.0, a_max * a_max - a_drag * a_drag))
+        return a_lat / speed
+
+    def _flown_mps(self):
+        meas = self._own_vel()
+        if meas is None:
+            return None
+        return math.hypot(meas[0], meas[1])
+
+    def _update_speed_ceiling(self, los_rate, dt):
+        """Latch the flown speed while the bearing rate is climbing into the turn.
+
+        The first two seconds only build the comparison. A rise of a few
+        degrees is the bearing running away. A rise of tens of degrees is
+        the pass itself. A fall over the same window is a line being settled,
+        so the ceiling comes off.
+        """
+        if self.state != "ENGAGE":
+            self._rate_abs_f = None
+            self._rate_hist = []
+            return
+        mag = abs(los_rate)
+        if self._rate_abs_f is None or dt <= 0.0:
+            self._rate_abs_f = mag
+            self._rate_hist = [(0.0, mag)]
+            return
+        self._rate_abs_f += (dt / (0.30 + dt)) * (mag - self._rate_abs_f)
+        t = self._rate_hist[-1][0] + max(dt, 0.0)
+        self._rate_hist.append((t, self._rate_abs_f))
+        while len(self._rate_hist) > 1 and t - self._rate_hist[0][0] > self._RATE_WINDOW + 0.5:
+            self._rate_hist.pop(0)
+        if t < self._RATE_WINDOW:
+            return
+        target_t = t - self._RATE_WINDOW
+        prev_t, prev_v = min(self._rate_hist, key=lambda sample: abs(sample[0] - target_t))
+        if abs(prev_t - target_t) > 0.4:
+            return
+        rise = self._rate_abs_f - prev_v
+        if self._speed_ceiling is not None:
+            if rise <= -self._RATE_RISE:
+                self._speed_ceiling = None
+            return
+        speed = self._flown_mps()
+        if speed is None or speed < 1.5:
+            return
+        if not (self._RATE_RISE <= rise <= self._RATE_RISE_MAX):
+            return
+        if self._rate_abs_f < self._RATE_FLOOR or mag > self._RATE_CEIL:
+            return
+        if self._turn_rate(speed) < self.TURN_MARGIN * self._rate_abs_f:
+            self._speed_ceiling = speed
+
+    def _steer_path(self, los, los_rate, az, dt):
+        self._update_speed_ceiling(los_rate, dt)
+        return _NavCommand._steer_path(self, los, los_rate, az, dt)
+
+    def _turn_toward(self, speed, a_down, a_up, los):
+        speed, a_down, a_up = _NavCommand._turn_toward(
+            self, speed, a_down, a_up, los)
+        if self._speed_ceiling is not None:
+            speed = min(speed, self._speed_ceiling)
+        return speed, a_down, a_up
+
+    def _match_airframe(self, a_fwd, a_brake, a_lat):
+        # A packet ahead of the flown speed is more acceleration. While the
+        # ceiling is on, the forward gap is closed so the board is asked to
+        # hold the speed it already has. The lateral gap still turns.
+        if self._speed_ceiling is not None:
+            a_fwd = 0.0
+        _NavCommand._match_airframe(self, a_fwd, a_brake, a_lat)
+
+
+class WifiTargetCollision(WifiTargetV4):
+    """Fly the lead that stops the bearing. Charge when that lead does not fit.
+
+    A hit is a bearing that stops moving while the range is still falling.
+    The crossing speed that keeps the bearing moving is
+
+        rate * range + flown_speed * sin(heading off the line of sight)
+
+    and the lead that cancels it is asin(crossing / flown_speed). Range is
+    the box width and TARGET_WIDTH_M (0.30 m, the width the desk plant
+    draws). That lead stays put when the rate falls, because the crossing
+    speed is the target's, not the rate.
+
+    The passes that already hit are the ones whose crossing speed is
+    falling, or that do not fit inside 40° at the speed we are flying.
+    Those keep a pure chase: lead 0, and the charge runs. A crossing speed
+    that is steady, fits inside 40°, and can be turned onto before we
+    arrive pauses the charge at the current speed and flies that lead.
+    If the crossing speed then climbs out of 40°, or falls away, the
+    pause ends and the charge resumes. The earlier laws are unchanged.
+    """
+
+    LEAD_STOP = math.radians(40.0)
+    MIN_SPEED = 5.0
+    MIN_RANGE = 6.0
+    MIN_CROSS = 2.0
+    # A chase already this close to the collision lead is the one the fast
+    # crosses win with. Pausing it to pick up the last few degrees is what
+    # turned those passes away.
+    MIN_LEAD = math.radians(22.0)
+    FALL_WINDOW = 1.50
+    FALL_MPS = 1.00
+    ARM_S = 0.30
+    RELEASE_S = 0.50
+    QUIET_CROSS = 1.2
+    DROP_MPS = 1.5
+    TIME_FRACTION = 0.65
+    _VC_TAU = 0.35
+
+    def __init__(self, log=None):
+        super().__init__(log=log)
+        self._clear_collision()
+
+    def _clear_collision(self):
+        self._holding = False
+        self._arm_t = 0.0
+        self._over_t = 0.0
+        self._quiet_t = 0.0
+        self._drop_t = 0.0
+        self._vc_f = None
+        self._vc_hist = []
+        self._abs_rate_hist = []
+        self._hist_t = 0.0
+        self._hold_cross = 0.0
+        self._speed_ceiling = None
+
+    def _update_speed_ceiling(self, los_rate, dt):
+        # The rise latch sorts a pass by the bearing rate. The fast target
+        # is the one with the bigger rate, so that latch cannot tell the
+        # two passes apart. This law does not use it.
+        return
+
+    def _range_m(self):
+        sight = self._sight_now()
+        if sight is None:
+            return None
+        _ex, _ey, fw, _fh, bw, _bh = sight
+        if bw < 2.0 or fw < 1.0:
+            return None
+        focal = (fw / 2.0) / math.tan(math.radians(H_FOV_DEG) / 2.0)
+        return focal * TARGET_WIDTH_M / bw
+
+    def _crossing(self, los, los_rate, speed):
+        rng = self._range_m()
+        meas = self._own_vel()
+        if rng is None or meas is None or speed is None or speed < 1.0:
+            return None, rng
+        herr = _wrap_pi(math.atan2(meas[1], meas[0]) - los)
+        return los_rate * rng + speed * math.sin(herr), rng
+
+    def _push_hist(self, v_cross, los_rate, dt):
+        self._hist_t += max(dt, 0.0)
+        now = self._hist_t
+        if v_cross is not None:
+            self._vc_hist.append((now, v_cross))
+            if self._vc_f is None:
+                self._vc_f = v_cross
+            else:
+                step = max(dt, 0.0)
+                self._vc_f += (step / (self._VC_TAU + step)) * (v_cross - self._vc_f)
+        self._abs_rate_hist.append((now, abs(los_rate)))
+        for hist in (self._vc_hist, self._abs_rate_hist):
+            while len(hist) > 1 and now - hist[0][0] > 2.4:
+                hist.pop(0)
+
+    def _delta(self, hist, window):
+        if len(hist) < 2:
+            return None
+        now_t, now_v = hist[-1]
+        if now_t < window:
+            return None
+        target = now_t - window
+        prev_t, prev_v = min(hist, key=lambda sample: abs(sample[0] - target))
+        if abs(prev_t - target) > 0.25:
+            return None
+        return now_v - prev_v
+
+    def _rate_falling(self):
+        delta = self._delta(self._abs_rate_hist, 0.50)
+        return delta is not None and delta <= -math.radians(1.0)
+
+    def _mag_fall(self):
+        """Change in crossing-speed magnitude over FALL_WINDOW. None until then."""
+        if len(self._vc_hist) < 2:
+            return None
+        now_t, now_v = self._vc_hist[-1]
+        if now_t < self.FALL_WINDOW:
+            return None
+        target = now_t - self.FALL_WINDOW
+        prev_t, prev_v = min(self._vc_hist, key=lambda sample: abs(sample[0] - target))
+        if abs(prev_t - target) > 0.25:
+            return None
+        return abs(now_v) - abs(prev_v)
+
+    def _pause_ready(self, v_cross, speed, rng, los=None):
+        if v_cross is None or speed is None or rng is None:
+            return False
+        if speed < self.MIN_SPEED or rng < self.MIN_RANGE:
+            return False
+        if abs(v_cross) < self.MIN_CROSS:
+            return False
+        if abs(v_cross) > speed * math.sin(self.LEAD_STOP):
+            return False
+        # Magnitude, not the signed value. A west cross is negative, and
+        # a pursuit that is already winning makes that number less negative.
+        fall = self._mag_fall()
+        if fall is None or fall <= -self.FALL_MPS:
+            return False
+        lead = abs(math.asin(_clamp(v_cross / speed, -1.0, 1.0)))
+        if lead < self.MIN_LEAD:
+            return False
+        turn = self._turn_rate(speed)
+        if turn <= math.radians(5.0):
+            return False
+        need = self._angle_to_aim(v_cross, speed, los)
+        if need / turn > self.TIME_FRACTION * rng / speed:
+            return False
+        return True
+
+    def _angle_to_aim(self, v_cross, speed, los):
+        """Radians the pause has to buy. This law uses the lead itself."""
+        return abs(math.asin(_clamp(v_cross / speed, -1.0, 1.0)))
+
+    def _release_hold(self, speed, los_rate, dt):
+        step = max(dt, 0.0)
+        vc = self._vc_f
+        over = (vc is not None and speed is not None and speed > 1.0
+                and abs(vc) > speed * math.sin(self.LEAD_STOP)
+                and not self._rate_falling())
+        self._over_t = self._over_t + step if over else 0.0
+        quiet = (vc is not None and abs(vc) < self.QUIET_CROSS
+                 and abs(los_rate) < math.radians(LEAD_SIGN_DPS))
+        self._quiet_t = self._quiet_t + step if quiet else 0.0
+        dropped = (vc is not None and abs(self._hold_cross) - abs(vc) > self.DROP_MPS)
+        self._drop_t = self._drop_t + step if dropped else 0.0
+        if (self._over_t >= self.RELEASE_S or self._quiet_t >= LEAD_SIGN_S
+                or self._drop_t >= self.RELEASE_S):
+            self._holding = False
+            self._speed_ceiling = None
+            self._arm_t = 0.0
+            self._over_t = 0.0
+            self._quiet_t = 0.0
+            self._drop_t = 0.0
+            self._hold_cross = 0.0
+
+    def _steer_path(self, los, los_rate, az, dt):
+        if self.state != "ENGAGE" or los is None:
+            self._clear_collision()
+            self._path_hdg = 0.0 if los is None else los
+            return self._path_hdg
+        speed = self._flown_mps()
+        v_cross, rng = self._crossing(los, los_rate, speed)
+        self._push_hist(v_cross, los_rate, dt)
+        if self._holding:
+            self._release_hold(speed, los_rate, dt)
+        if not self._holding:
+            if self._pause_ready(v_cross, speed, rng, los):
+                self._arm_t += max(dt, 0.0)
+                if self._arm_t >= self.ARM_S:
+                    self._holding = True
+                    self._speed_ceiling = speed
+                    self._hold_cross = self._vc_f if self._vc_f is not None else v_cross
+                    self._over_t = 0.0
+                    self._quiet_t = 0.0
+                    self._drop_t = 0.0
+            else:
+                self._arm_t = 0.0
+                self._speed_ceiling = None
+        if not self._holding or speed is None or speed < 1.0 or self._vc_f is None:
+            self._path_hdg = los
+            return self._path_hdg
+        lead = math.asin(_clamp(self._vc_f / speed, -1.0, 1.0))
+        lead = _clamp(lead, -self.LEAD_STOP, self.LEAD_STOP)
+        self._path_hdg = _wrap_pi(los + lead)
+        return self._path_hdg
+
+    def _slow_off_los(self, speed, los):
+        # That cut treats any heading off the line of sight as a miss and
+        # brakes toward 4 m/s. The collision lead is supposed to be off the
+        # line. Braking it would throw the crossing speed back out of 40°.
+        if self._speed_ceiling is not None:
+            return speed
+        return _NavCommand._slow_off_los(self, speed, los)
+
+    def _match_airframe(self, a_fwd, a_brake, a_lat):
+        WifiTargetV4._match_airframe(self, a_fwd, a_brake, a_lat)
+        cap = self._speed_ceiling
+        if cap is None:
+            return
+        speed = math.hypot(self._vn, self._ve)
+        if speed > cap > 1e-3:
+            scale = cap / speed
+            self._vn *= scale
+            self._ve *= scale
+
+
+class Nav2(WifiTargetCollision):
+    """nav_2. The pause counts the turn from the nose, not the line.
+
+    On the 6 m/s miss the nose was still 9° the other side of the line of
+    sight while the lead was +26°. The old check measured the lead alone
+    and started the pause, and the nose never arrived. The angle now is
+    from the flown heading to that aim. A nose already on the way makes
+    the pause easier. A nose on the wrong side makes it wait. A falling
+    crossing speed, and one that does not fit in 40°, still keep the
+    charge. WifiTargetCollision is unchanged.
+    """
+
+    def _angle_to_aim(self, v_cross, speed, los):
+        lead = math.asin(_clamp(v_cross / speed, -1.0, 1.0))
+        if los is None or speed is None or speed < 1.0:
+            return abs(lead)
+        meas = self._own_vel()
+        if meas is None:
+            return abs(lead)
+        flown = math.atan2(meas[1], meas[0])
+        return abs(_wrap_pi((los + lead) - flown))
 
 
 class _TargetFail(Exception):
